@@ -349,8 +349,12 @@ const _: () = assert!(ESC_OP_TIMEOUT_MS < ESC_HOST_TIMEOUT_MS);
 // those neutrals (right ~7 mm). Both are now set flush by eye on the flight
 // build: left 150, right -100. An RPC-build sweep with `direct elevon` had
 // suggested ~-150 on the right. Round A checks the flown neutral again.
+// 2026-12-04, new servos (horns centred and glued at the old neutrals), zeroed
+// on the bench with the servo-zeroing skill, each side approached from above:
+// left 150 -> 100 (flush at 1599 us; from below it settles ~5 us high), right
+// -100 unchanged (flush at 1401 us from both sides). No binding at +-100.
 #[cfg(not(feature = "platform-dart"))]
-pub const ELEVON_LEFT_TRIM_US: i32 = 150; // + raises left elevon
+pub const ELEVON_LEFT_TRIM_US: i32 = 100; // + raises left elevon
 #[cfg(not(feature = "platform-dart"))]
 pub const ELEVON_RIGHT_TRIM_US: i32 = -100; // + lowers right elevon
 
@@ -378,7 +382,7 @@ const SERVO_HALF_RANGE_US: f32 = (SERVO_MAX_PULSE_US - SERVO_MIN_PULSE_US) as f3
 //   right pulse = 1500 - 500·m + right trim   (the right servo is inverted)
 // so a trim moves one end of the range inside ±1, where the pulse stops at its
 // clamp. The mixer limits and judges saturation here, so anti-windup sees the
-// stop where the servo actually reaches it (eagle: left 0.7, right 0.8).
+// stop where the servo actually reaches it (eagle: left 0.8, right 0.8).
 pub const ELEVON_LEFT_MIX_MAX: f32 =
     (1.0 - ELEVON_LEFT_TRIM_US as f32 / SERVO_HALF_RANGE_US).min(1.0);
 pub const ELEVON_LEFT_MIX_MIN: f32 =
