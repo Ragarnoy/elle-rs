@@ -17,9 +17,13 @@ question per step and wait for the answer.
   pure RPC build (`rpc-control,gnss`; `rpc-rc` ignores it), left = L and right = R
   through the mixer. Then the firmware adds the trim: left pulse = 1500 + 5·L + trim_L,
   right pulse = 1500 − 5·R + trim_R (the right servo is inverted).
-- **Never do that sign arithmetic by hand for the result.** `read controller` returns
-  `elevon_left_us` / `elevon_right_us`, the pulses actually written. **New trim = flush
-  pulse − 1500**, per side, read back.
+- **`read controller` is not the written pulse.** Over RPC, `elevon_left_us` /
+  `elevon_right_us` are the mixer's pulses **before** trim and before the right
+  servo's inversion (the written `elevon_*_pulse_us` is in ULog `controller` only).
+  At (0, 0) it reads 1499 / 1499 (LUT rounding). The written pulse is:
+  **left = `elevon_left_us` + trim_L**, **right = 3000 − `elevon_right_us` + trim_R**.
+  Use the readback (it proves the command landed) and convert it. **New trim = flush
+  pulse − 1500**, per side.
 - **Hold:** disarmed, the firmware fails safe to center ~0.3 s after the host goes
   quiet. Always pass `hold_s` (≈60, max 120). Then `read controller` right after the
   set, while it is held. Re-issue the position before every question. Tell the
@@ -48,8 +52,8 @@ question per step and wait for the answer.
    zero? Props off or ESC power unplugged? Nothing here arms, but say so. Is a
    straightedge laid along the wing at each elevon root?
 3. `set_mode manual`. Read the current trims from `elle-config` (the airframe's pair).
-4. **Readback gate:** `set_elevons(0, 0, hold_s=60)`, `read controller`. Both pulses
-   must be `1500 + current trim`. If not, **stop**: the flashed build doesn't match
+4. **Readback gate:** `set_elevons(0, 0, hold_s=60)`, `read controller`. Both must
+   read 1499 (±1), i.e. written pulses `1499 + trim_L` and `1501 + trim_R`. If not, **stop**: the flashed build doesn't match
    the source, and every later number depends on it. Offer to rebuild.
 
 Then go to **Brand-new zero** or **Re-zero**.
@@ -59,6 +63,9 @@ Then go to **Brand-new zero** or **Re-zero**.
 The old trim means nothing here. Set the linkage up around the servo's true center so
 the trim ends near 0 and no throw is lost.
 
+- **Horns already fitted at the old firmware's neutral** (the servo was centred by
+  this firmware, then glued or screwed): skip N1–N3. The old trims already match the
+  install, so do a re-zero.
 - **N1. Unhook the pushrod** (clevis off the horn) on the side being set up. A new
   servo off center can drive the surface into a stop at full throw.
 - **N2. True 1500 µs.** Command the offset that cancels the built-in trim:
@@ -92,8 +99,12 @@ the trim ends near 0 and no throw is lost.
   - Start at center. Ask: "Left elevon against the straightedge: higher, lower, or
     flush?"
   - Steps of 10 units (50 µs) until the answer flips, then halve (5, 2, 1). Every
-    step is one `set_elevons(..., hold_s=60)`, one `read controller` (quote the pulse)
-    and one question.
+    step is one `set_elevons(..., hold_s=60)`, one `read controller` (quote the
+    converted pulse) and one question.
+  - **Approach every candidate from the same side with a run-up**: first
+    `set_elevons` 20 units past it (`hold_s=5`), wait ~2 s, then the candidate. A
+    5–10 µs step from rest often doesn't move the servo at all (deadband and
+    friction): the operator sees "it hasn't moved". From above suits most linkages.
   - Done when the operator says flush, or "higher" and "lower" are 1 unit apart: then
     ask which is closer. 5 µs is the floor (servo deadband ~2–4 µs).
   - **Backlash check:** go 30 units the other way, come back to the found value,
