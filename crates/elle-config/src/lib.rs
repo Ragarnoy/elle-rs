@@ -349,27 +349,35 @@ const _: () = assert!(ESC_OP_TIMEOUT_MS < ESC_HOST_TIMEOUT_MS);
 
 // Eagle: was left 100 / right -50 (75 us nose-up, 25 us left roll). In level
 // Stabilized flight LOG_0082 held ~100 us nose-down and ~50 us left roll in
-// every phase, gliding included; this moves both neutrals there: 25 us
-// nose-down, 75 us left roll.
+// every phase, gliding included; that moved both neutrals there (left 50,
+// right 100). The linkages have since changed and both elevons sat low at
+// those neutrals (right ~7 mm). Both are now set flush by eye on the flight
+// build: left 150, right -100. An RPC-build sweep with `direct elevon` had
+// suggested ~-150 on the right. Round A checks the flown neutral again.
+// 2026-12-04, new servos (horns centred and glued at the old neutrals), zeroed
+// on the bench with the servo-zeroing skill, each side approached from above:
+// left 150 -> 100 (flush at 1599 us; from below it settles ~5 us high), right
+// -100 unchanged (flush at 1401 us from both sides). No binding at +-100.
 #[cfg(not(feature = "platform-dart"))]
-pub const ELEVON_LEFT_TRIM_US: i32 = 50; // + raises left elevon
+pub const ELEVON_LEFT_TRIM_US: i32 = 100; // + raises left elevon
 #[cfg(not(feature = "platform-dart"))]
-pub const ELEVON_RIGHT_TRIM_US: i32 = 100; // + lowers right elevon
+pub const ELEVON_RIGHT_TRIM_US: i32 = -100; // + lowers right elevon
 
-// Dart: +95 us nose-up on both (left +, right - on the output pulse) on top of
-// the original 5 us left. LOG_0052 held ~257 us nose-up in calm Stabilized
-// flight, so half the throw went to trim; this takes MAX_TRIM_US's worth.
+// Dart: +50 us nose-up on both (left +, right - on the output pulse) on top of
+// the original 5 us left. Airborne, LOG_0052 needed ~20 us nose-up above 60 %
+// throttle, ~75 at 30-60 % and ~165 below 30 % (docs/DART_PID.md); the ~257 us
+// behind the earlier +95 included time on the ground.
 #[cfg(feature = "platform-dart")]
-pub const ELEVON_LEFT_TRIM_US: i32 = 100; // Raises left elevon
+pub const ELEVON_LEFT_TRIM_US: i32 = 55; // Raises left elevon
 #[cfg(feature = "platform-dart")]
-pub const ELEVON_RIGHT_TRIM_US: i32 = -95; // Raises right elevon
+pub const ELEVON_RIGHT_TRIM_US: i32 = -50; // Raises right elevon
 
 // Individual servo center positions after trim
 pub const ELEVON_LEFT_CENTER_US: u32 = (SERVO_CENTER_US as i32 + ELEVON_LEFT_TRIM_US) as u32;
 pub const ELEVON_RIGHT_CENTER_US: u32 = (SERVO_CENTER_US as i32 + ELEVON_RIGHT_TRIM_US) as u32;
 
 // Safety bounds for trim values
-pub const MAX_TRIM_US: i32 = 100; // Maximum trim adjustment
+pub const MAX_TRIM_US: i32 = 150; // Maximum trim adjustment
 
 /// Half the servo range: one unit of mixer output in µs.
 const SERVO_HALF_RANGE_US: f32 = (SERVO_MAX_PULSE_US - SERVO_MIN_PULSE_US) as f32 / 2.0;
@@ -380,7 +388,7 @@ const SERVO_HALF_RANGE_US: f32 = (SERVO_MAX_PULSE_US - SERVO_MIN_PULSE_US) as f3
 //   right pulse = 1500 - 500·m + right trim   (the right servo is inverted)
 // so a trim moves one end of the range inside ±1, where the pulse stops at its
 // clamp. The mixer limits and judges saturation here, so anti-windup sees the
-// stop where the servo actually reaches it (eagle: left 0.9, right -0.8).
+// stop where the servo actually reaches it (eagle: left 0.8, right 0.8).
 pub const ELEVON_LEFT_MIX_MAX: f32 =
     (1.0 - ELEVON_LEFT_TRIM_US as f32 / SERVO_HALF_RANGE_US).min(1.0);
 pub const ELEVON_LEFT_MIX_MIN: f32 =
@@ -412,12 +420,16 @@ pub const ROLL_KI: f32 = 0.012;
 #[cfg(feature = "platform-dart")]
 pub const ROLL_KD: f32 = 0.04;
 
+// Eagle pitch, round A (2026-11-13): 0.45/0.020/0.16 (the dart's) flew a 3-4 Hz
+// pitch limit cycle in LOG_0082. The loop delay is ~55 ms (ESTIMATE, closed-loop
+// sim and the log), and D is the term that delay punishes, so kd 0.16 -> 0.02 and
+// kp 0.45 -> 0.35. Ki unchanged.
 #[cfg(not(feature = "platform-dart"))]
-pub const PITCH_KP: f32 = 0.45;
+pub const PITCH_KP: f32 = 0.35;
 #[cfg(not(feature = "platform-dart"))]
 pub const PITCH_KI: f32 = 0.020;
 #[cfg(not(feature = "platform-dart"))]
-pub const PITCH_KD: f32 = 0.16;
+pub const PITCH_KD: f32 = 0.02;
 
 // Dart: inverted from LOG_0026 / 0032 / 0035 holds (docs/DART_PID.md).
 // 0.25/0.125 flew but sagged; 0.50/0.40 punched / blew roll. I stays low.
@@ -574,6 +586,26 @@ const _: () = assert!(
         || BOARD_YAW_DEG == 90.0
         || BOARD_YAW_DEG == 180.0
         || BOARD_YAW_DEG == 270.0
+);
+
+/// How the magnetometer chip sits on the board relative to the IMU: the
+/// rotation about the vertical, in degrees, that takes the MMC5616WA's axes onto
+/// the ICM-42686's sensor axes (proposal 0010). Applied to the offset-corrected
+/// field, before the board rotation and level cal, so the stored hard-iron
+/// offsets stay in the chip frame. Rev A: the chip is a quarter turn round,
+/// imu = (−my, +mx, +mz) (gyro-consistency fit, MMC5616WA datasheet p. 6, the
+/// rev A layout). The dart has the same board but stays at 0 until its magnet is
+/// removed and a ground tumble confirms it (proposal 0010, dart gate).
+#[cfg(not(feature = "platform-dart"))]
+pub const MAG_AXES_YAW_DEG: f32 = 90.0;
+#[cfg(feature = "platform-dart")]
+pub const MAG_AXES_YAW_DEG: f32 = 0.0;
+
+const _: () = assert!(
+    MAG_AXES_YAW_DEG == 0.0
+        || MAG_AXES_YAW_DEG == 90.0
+        || MAG_AXES_YAW_DEG == 180.0
+        || MAG_AXES_YAW_DEG == 270.0
 );
 
 // Gyro bias estimation at boot. Samples are at the 1 kHz IMU rate.

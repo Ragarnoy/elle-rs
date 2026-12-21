@@ -173,6 +173,10 @@ axis spans less than 5000 counts (too little rotation), or if the readings don't
 earth-sized sphere around the fitted centre (RMS radius outside 0.15–0.85 G: a magnet or
 moving part nearby, or the engines' field). Single-sample spikes are filtered out first. The offsets are subtracted before the AHRS; the TUI mag panel keeps
 showing **raw** counts, so check the result with `mag cal` and by watching yaw.
+Offsets and raw counts are in the magnetometer chip's own axes, which on the rev A
+board sit a quarter turn round from the IMU's. The AHRS turns the corrected field
+onto the IMU's axes (`MAG_AXES_YAW_DEG`, eagle 90°, dart 0° for now; proposal 0010).
+A heading worked out by hand from raw x/y is therefore 90° off on the eagle.
 
 - TUI: `mag cal start` · `mag cal clear` · `mag cal` (status)
 - Direct: `direct mag-cal start|clear|status`
@@ -200,6 +204,16 @@ are in the airframe's frame.
 - Direct: `direct level-cal start|clear|status`
 - Field: double-tap with CH7 in **pitch or roll**.
 - LED fast-blinks cyan while collecting. Events 150–158.
+
+### Elevon neutral (servo trim)
+
+Not stored in flash: `ELEVON_LEFT_TRIM_US` / `ELEVON_RIGHT_TRIM_US` in `elle-config`
+are build constants (at most ±`MAX_TRIM_US`, 150 µs). Pulse = 1500 µs + trim at
+neutral, and the trim costs the same amount of throw on one side. Set them on the bench
+with the `servo-zeroing` skill (`.claude/skills/servo-zeroing/`, through `elle mcp` on
+an `rpc-control,gnss` build, disarmed). It does a re-zero after a linkage change, or a
+brand-new zero (servo at a true 1500 µs, horn and pushrod set from there). Then it
+reflashes and checks the throws. Flash the flight build again before flying.
 
 ### Field double-tap
 

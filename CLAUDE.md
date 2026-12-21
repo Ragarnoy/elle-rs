@@ -23,6 +23,7 @@ behaviour changes.
 | [`.claude/skills/governor-calibration/SKILL.md`](.claude/skills/governor-calibration/SKILL.md) | Re-sweeping the RPM governor table |
 | [`.claude/skills/flight-logs/SKILL.md`](.claude/skills/flight-logs/SKILL.md) | Reading ULog flight logs: finding files, timing, ESC health, sensor rates, build comparisons (`elle_log.py`) |
 | [`.claude/skills/test-plan-runner/SKILL.md`](.claude/skills/test-plan-runner/SKILL.md) | Running TEST_PLAN.md rows through the `elle mcp` tools and recording results |
+| [`.claude/skills/servo-zeroing/SKILL.md`](.claude/skills/servo-zeroing/SKILL.md) | Zeroing the elevons on the bench through `elle mcp` (re-zero or brand-new install): flush search, throw check, `ELEVON_*_TRIM_US`, reflash and verify |
 | [`docs/VERSIONING.md`](docs/VERSIONING.md) | Semver for the workspace: compatibility surfaces, bump rules, release steps |
 | [`CHANGELOG.md`](CHANGELOG.md) | Released versions and `Unreleased` changes |
 | [`docs/changes/0002-esc-config-over-rpc.md`](docs/changes/0002-esc-config-over-rpc.md) | AM32 ESC configuration through the FC: ESC-config boot mode, endpoints, host policy, MCP gates |
@@ -36,9 +37,9 @@ Cargo workspace:
 - **`crates/elle-eagle/`** — twin-engine flying wing binary
 - **`crates/elle-dart/`** — single-engine binary (same stack, `platform-dart` config)
 - **`crates/elle-app/`** — the application both binaries run: boot sequence, flight and RPC control loops, RPC dispatch, ULog per-tick logging, shared tasks. The binaries keep only pins, engine setup, `bind_interrupts!`, `led_task` and `main()` — **make behaviour changes here, once**, not in a binary.
-- **`crates/elle-system/`** — `FlightController` (arming, failsafe, modes, PID, mixing, heading hold) and the RPC transport
+- **`crates/elle-system/`** — `FlightController` (the flight law plus PWM, watchdog, supervisor, RC link state, events) and the RPC transport
 - **`crates/elle-hardware/`** — drivers and tasks: `crsf`, `dshot`, `event`, `flash`, `gnss`, `imu`, `led`, `pwm`, `sd_writer`, `timing`, `watchdog`, the ULog logger
-- **`crates/elle-control/`** — pure algorithms, host-testable: `arming`, `attitude`, `autotune`, `beep`, `commands`, `filter`, `governor`, `gyro_bias`, `heading`, `level_cal`, `mixing`, `pid`, `write_batch`
+- **`crates/elle-control/`** — pure algorithms, host-testable: `arming`, `attitude`, `autotune`, `beep`, `commands`, `filter`, `flight_law`, `governor`, `gyro_bias`, `heading`, `level_cal`, `mixing`, `pid`, `write_batch`
 - **`crates/elle-config/`** — every tunable constant and per-platform value (`lib.rs`, `lut.rs`, `profile.rs`)
 - **`crates/elle-rpc-icd/`** — shared RPC Interface Control Document
 - **`crates/elle-ulog/`** — `no_std` ULog encoder
@@ -46,7 +47,7 @@ Cargo workspace:
 - **`crates/elle-nav/`** — navigation, hardware-independent and host-tested: home frame (sguaba NED), estimator, L1 guidance. Runs in **observation mode** only (logged, never applied); see [`docs/NAVIGATION_PLAN.md`](docs/NAVIGATION_PLAN.md)
 - **`drivers/`** — vendored sensor drivers: `mmc5616wa` (mag), `sam-m10q` (GNSS), `bmp390` (baro, local fork patched over crates.io)
 - **`tools/elle-rpc-host/`** — host CLI (TUI dashboard + `direct` commands) and `elle mcp`, an MCP server on stdio that holds the probe for an agent (engines only with `--dangerously-allow-motors`; see its README)
-- **`tools/elle-replay/`** — replays an `imu-raw-log` ULog through the firmware's attitude pipeline on the host and checks it reproduces the logged attitude exactly (`elle-replay LOG.ulg [--csv out.csv] [--compare] [--json]`; `report.rs` holds the analysis as a value, which `--json` prints and `elle mcp`'s `replay` tool reads). `--compare` also runs Madgwick, Mahony and VQF from uf-ahrs with and without turn compensation and accel gating on the same inputs, and scores all of them against a gyro-only reference through turns (`reference.rs`: anchored on the accel's gravity direction in straight and level flight, drift closed at the next anchor). `--simulate out.ulg [--wind-north/--wind-east/--vibration/--gyro-bias-dps]` writes a simulated flight (`sim.rs`) and analyses it, adding a score against the simulated truth; `--score-by-rate` scores by turn rate instead of bank, for the vehicle ground test (TEST_PLAN 7.2)
+- **`tools/elle-replay/`** — replays an `imu-raw-log` ULog through the firmware's attitude pipeline on the host and checks it reproduces the logged attitude exactly (`elle-replay LOG.ulg [--csv out.csv] [--compare] [--mag-axes DEG] [--json]`; `report.rs` holds the analysis as a value, which `--json` prints and `elle mcp`'s `replay` tool reads). `--compare` also runs Madgwick, Mahony and VQF from uf-ahrs with and without turn compensation and accel gating on the same inputs, and scores all of them against a gyro-only reference through turns (`reference.rs`: anchored on the accel's gravity direction in straight and level flight, drift closed at the next anchor). `--simulate out.ulg [--wind-north/--wind-east/--vibration/--gyro-bias-dps]` writes a simulated flight (`sim.rs`) and analyses it, adding a score against the simulated truth; `--score-by-rate` scores by turn rate instead of bank, for the vehicle ground test (TEST_PLAN 7.2). `examples/law_stream.rs` rebuilds a flight-law input stream from a flight ULog for the 0007 equivalence oracle; `--mag-axes DEG` adds the firmware filter with the fed mag's chip axes turned DEG more than the log did (proposal 0010; `examples/mag_axes_still.rs` checks it against the accel at still rests)
 
 ## Building
 
@@ -177,13 +178,24 @@ Arming, failsafe and kill-switch *behaviour* is described in
 `flight.rs` / `rpc.rs`. In pure RPC mode `explicit_arming_only` disables the gesture and
 the failsafe ages `elle_system::rpc::HOST_LAST_RX_MS` instead of RC frames.
 
-### Controller (`elle-system/src/system.rs`, `elle-control`)
+### Controller (`elle-control/src/flight_law.rs`, `elle-system/src/system.rs`)
+
+The control law is `elle_control::flight_law::FlightLaw::step(&LawInputs, dt)`
+(proposal [0007](docs/changes/0007-host-flight-law.md)): commands, attitude, the tick's
+`now` and the Core 1 verdict in; an `ElevonCommand`, the output snapshot and the
+held/stale/mode-change events out. It reads no clock and touches no hardware, so it
+runs on the host. `FlightController` owns it and does the rest: the clock, the PWM
+write (`LawOutputs::write` through `ElevonOutput`), emitting events, the watchdog and
+supervisor, and the RC link state machine (`check_failsafe`). The firmware passes
+`dt = CONTROL_LOOP_DT`. `crates/elle-control/tests/flight_law_equivalence.rs` runs the
+pre-0007 `system.rs` (a hashed copy) and today's file side by side on recorded streams
+until 0007 is Implemented.
 
 - Stabilized: stick → attitude setpoint (pitch ±25° dart / ±15° eagle, ±45° roll), EMA with time constant `SETPOINT_FILTER_TAU_S` (68 ms; `SETPOINT_FILTER_ALPHA` is derived per tick) with each step capped at `MAX_SETPOINT_RATE_DEG_S` (90°/s). The autotune override bypasses both.
 - AltitudeHold is a 0°/0° level hold for now.
 - Heading hold (`elle-control/src/heading.rs`) replaces the roll setpoint in Stabilized.
 - Yaw damper (`elle-control/src/yaw_damper.rs`, proposal [0001](docs/changes/0001-eagle-yaw-damper.md)): in Stabilized and AltitudeHold, the yaw rate goes through a washout (`YAW_DAMPER_WASHOUT_S`) and a gain, is clamped to `YAW_DAMPER_MAX`, and is added to the **differential thrust** yaw only, never to `mix_elevons`. It resets whenever the PID is off, at low throttle, and with no attitude. `YAW_DAMPER_GAIN` is 0 on both airframes (inert) until the proposal's gate 1.
-- PID outputs are scaled by `PID_SCALE` (5.0). `mix_elevons` reports `MixSaturation`; the PID freezes an axis's integral when its error would push further into a saturated direction (previous tick's flags) and always lets it unwind. Each elevon saturates at its **trimmed** stop (`ELEVON_LEFT_MIX_MAX` etc. in `elle-config`: where trim plus the 1000–2000 µs clamp ends its travel, eagle left 0.9 / right −0.8), not at ±1.
+- PID outputs are scaled by `PID_SCALE` (5.0). `mix_elevons` reports `MixSaturation`; the PID freezes an axis's integral when its error would push further into a saturated direction (previous tick's flags) and always lets it unwind. Each elevon saturates at its **trimmed** stop (`ELEVON_LEFT_MIX_MAX` etc. in `elle-config`: where trim plus the 1000–2000 µs clamp ends its travel, eagle left 0.8 / right 0.8), not at ±1.
 - `PITCH_INVERT` / `ROLL_INVERT` apply to **stick input only** (`elle-control/src/commands.rs`); the PID compares against raw attitude. Anything fed to the autotuner must use raw attitude too.
 - Autotune (`elle-control/src/autotune.rs`): `update(pitch_deg, roll_deg, tick)` measures its own axis and enforces the ±20° envelope on both from settling on. Both loops call `support::guard_autotune` before it every tick; it aborts and restores gains once the run loses the aircraft (`check_run_conditions`: kill, disarm/failsafe, attitude controller off, no attitude). A run never changes axis. Crossings and relay flips use `AUTOTUNE_HYSTERESIS_DEG`; `validate_result` also caps the tuned axis's Kp/Kd change at `AUTOTUNE_MAX_GAIN_RATIO` (Ki is exempt, see its doc).
 - Elevons are on hardware PWM slice 6 at a 1 MHz count (`elle-hardware/src/pwm.rs`), 200 Hz frames (`REFRESH_INTERVAL_US` = 5 000; digital servos on both airframes); the compare latches at wrap, so output is always the latest command, ≤ 1 frame (5 ms) old; with the tick phase-locked to the wrap it is ~1.3 ms (ULog `controller.pwm_counter_us`).
@@ -200,7 +212,7 @@ on: [`docs/ATTITUDE.md`](docs/ATTITUDE.md), TEST_PLAN Part 7.
 
 1. INT1 DATA_RDY wakes the task; it drains the FIFO, fusing every sample in order, up to `IMU_MAX_DRAIN` (32) per wake-up, publishing only the newest attitude (event 45 on multi-sample drains, rate-limited).
 2. Gyro bias (`elle_control::gyro_bias`) is measured over the first still second and subtracted from every sample. `IMU_STATUS.calibrated` means "bias measured".
-3. Level-cal mount quaternion, then the per-airframe board orientation (`BOARD_YAW_DEG`: eagle 180°, dart 0°; proposal 0003), rotate accel, gyro and (offset-corrected) mag into the airframe frame before the AHRS. The pipeline holds the composed rotation (`mount` = board × level; `set_level_mount`); the stored level cal is the raw-sensor tilt alone.
+3. The offset-corrected mag is turned from the MMC5616WA's axes onto the IMU's (`MAG_AXES_YAW_DEG`: eagle 90°, dart 0° until its gate; proposal 0010; an exact axis swap in `attitude::mag_axes`, inside `mag_to_airframe`). Then the level-cal mount quaternion, then the per-airframe board orientation (`BOARD_YAW_DEG`: eagle 180°, dart 0°; proposal 0003), rotate accel, gyro and (offset-corrected) mag into the airframe frame before the AHRS. The pipeline holds the composed rotation (`mount` = board × level; `set_level_mount`); the stored level cal is the raw-sensor tilt alone.
 4. Madgwick AHRS (uf-ahrs) at 1 kHz, 9-DOF once a mag reading exists; a zero accel or mag vector falls back to fewer sensors, so every sample is integrated; on a mag I2C error `has_mag` is cleared so a stale vector is never fused.
 5. **Roll and roll rate are negated** after the quaternion → Euler conversion (this PCB orientation).
 6. Rates published for the PID pass through a 2nd-order Butterworth low-pass (`GYRO_RATE_LPF_HZ` = 30); the AHRS integrates unfiltered gyro.

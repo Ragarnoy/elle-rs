@@ -76,11 +76,16 @@ impl ULogWriter {
     ///
     /// `epoch_ms` is the wall-clock time in ms since UNIX epoch at the start of recording.
     /// Written as `uint64_t sys_start_time_utc_ms` info message (PX4 convention).
+    ///
+    /// `ver_sw_git` is the build's `git describe` (with `-dirty` for an
+    /// uncommitted tree), written as `char[] ver_sw_git`: `ver_sw` alone is the
+    /// crate version, the same for every build of a release.
     pub fn write_definitions(
         &mut self,
         sys_name: &str,
         ver_hw: &str,
         ver_sw: &str,
+        ver_sw_git: &str,
         epoch_ms: u64,
     ) -> Result<(), WriteError> {
         if self.definitions_written {
@@ -155,6 +160,7 @@ impl ULogWriter {
         self.write_info("char[] sys_name", sys_name)?;
         self.write_info("char[] ver_hw", ver_hw)?;
         self.write_info("char[] ver_sw", ver_sw)?;
+        self.write_info("char[] ver_sw_git", ver_sw_git)?;
         self.write_info_u64("uint64_t sys_start_time_utc_ms", epoch_ms)?;
 
         self.definitions_written = true;
@@ -344,6 +350,21 @@ impl ULogWriter {
         let mut buf = [0u8; 256];
         let len = msg.to_bytes(&mut buf);
         self.write_message(MessageType::Info, &buf[..len])
+    }
+
+    /// Write an `int32_t` info message. Call after [`Self::write_definitions`]
+    /// and before the first subscription, so it stays in the definitions section.
+    pub fn write_info_i32(&mut self, key: &str, value: i32) -> Result<(), WriteError> {
+        let mut buf = [0u8; 256];
+        let full = 8 + key.len(); // "int32_t " + name
+        if full + 1 + 4 > buf.len() {
+            return Err(WriteError::InvalidMessage);
+        }
+        buf[0] = full as u8;
+        buf[1..9].copy_from_slice(b"int32_t ");
+        buf[9..9 + key.len()].copy_from_slice(key.as_bytes());
+        buf[1 + full..1 + full + 4].copy_from_slice(&value.to_le_bytes());
+        self.write_message(MessageType::Info, &buf[..1 + full + 4])
     }
 
     /// Write an info message with a binary u64 value (little-endian)
