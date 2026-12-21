@@ -83,6 +83,22 @@ changes nothing, which may be why the cut had so little effect. The logs at roll
 with > 100 dps under 4% of the time; the oscillation appeared with Kp 0.25.
 No GNSS fix in any of these logs, so throttle is the only speed proxy.
 
+**0052, airborne only.** The 123 s in the table are every armed Stabilized sample with
+throttle on; about 94 s of them are on the ground or in the hand, where the loop winds
+nose-up. Five flights are in the air (from 84, 216, 338, 587 and 997 s), 27.5 s leaving
+out the first 1.5 s of each. There the mean pitch error is 7° and the mean nose-up elevon
+delivered (mixer output, before trim) is:
+
+| Throttle | Nose-up elevon | Time |
+|---|---|---|
+| > 0.6 | ~20 µs | 8.4 s |
+| 0.3–0.6 | ~75 µs | 13.8 s |
+| < 0.3 | ~165 µs | 5.3 s |
+
+The +95 µs trim came from ~257 µs, a ground-inclusive figure. It is now +50 µs: about
+30 µs too much at launch throttle, the rest left to the loop in a glide. Not flown yet.
+The figures for 0049 and 0050 have not been rechecked for ground time.
+
 0032 / 0033 / 0035 confirm the compiled 0.25 / 0.125 defaults flew.
 `IGNORE_PID_FLASH` did its job.
 

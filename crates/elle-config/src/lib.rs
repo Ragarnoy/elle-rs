@@ -356,13 +356,14 @@ pub const ELEVON_LEFT_TRIM_US: i32 = 50; // + raises left elevon
 #[cfg(not(feature = "platform-dart"))]
 pub const ELEVON_RIGHT_TRIM_US: i32 = 100; // + lowers right elevon
 
-// Dart: +95 us nose-up on both (left +, right - on the output pulse) on top of
-// the original 5 us left. LOG_0052 held ~257 us nose-up in calm Stabilized
-// flight, so half the throw went to trim; this takes MAX_TRIM_US's worth.
+// Dart: +50 us nose-up on both (left +, right - on the output pulse) on top of
+// the original 5 us left. Airborne, LOG_0052 needed ~20 us nose-up above 60 %
+// throttle, ~75 at 30-60 % and ~165 below 30 % (docs/DART_PID.md); the ~257 us
+// behind the earlier +95 included time on the ground.
 #[cfg(feature = "platform-dart")]
-pub const ELEVON_LEFT_TRIM_US: i32 = 100; // Raises left elevon
+pub const ELEVON_LEFT_TRIM_US: i32 = 55; // Raises left elevon
 #[cfg(feature = "platform-dart")]
-pub const ELEVON_RIGHT_TRIM_US: i32 = -95; // Raises right elevon
+pub const ELEVON_RIGHT_TRIM_US: i32 = -50; // Raises right elevon
 
 // Individual servo center positions after trim
 pub const ELEVON_LEFT_CENTER_US: u32 = (SERVO_CENTER_US as i32 + ELEVON_LEFT_TRIM_US) as u32;
