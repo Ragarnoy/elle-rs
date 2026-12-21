@@ -72,7 +72,8 @@ impl Attitude {
 /// `elle_hardware::imu::is_attitude_valid` with the clock passed in.
 #[must_use]
 pub fn is_attitude_valid_at(attitude: &Attitude, max_age: Duration, now: Instant) -> bool {
-    attitude.timestamp != Instant::from_ticks(0) && now - attitude.timestamp < max_age
+    attitude.timestamp != Instant::from_ticks(0)
+        && now.saturating_duration_since(attitude.timestamp) < max_age
 }
 
 /// Snapshot of controller outputs for observability
@@ -383,7 +384,9 @@ impl FlightLaw {
             self.attitude_dropped = false;
             return;
         }
-        let age_ms = cached.map_or(0, |a| (now - a.timestamp).as_millis());
+        let age_ms = cached.map_or(0, |a| {
+            now.saturating_duration_since(a.timestamp).as_millis()
+        });
         if held {
             self.held_ticks = self.held_ticks.saturating_add(1);
             if self.held_ticks == 2 && self.attitude_controller.enabled {
