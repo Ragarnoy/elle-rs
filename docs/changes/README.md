@@ -52,7 +52,7 @@ doesn't apply gets "None", not padding.
 | [0003](0003-board-orientation.md) | Per-airframe board orientation | Implemented: eagle 0.1.2 passed; Part 1.3 on the eagle due |
 | [0004](0004-throttle-gain-schedule.md) | Throttle-scheduled attitude gains | Draft: waits on the dart's roll Kp 0.18 flight (gate 1) |
 | [0005](0005-dual-imu-cross-check.md) | Dual-IMU cross-check | Draft: hardware (Rev B second ICM-45686) ahead of this firmware proposal |
-| [0007](0007-host-flight-law.md) | Host-buildable flight law | Accepted: implemented on `flight-law`; bench checks due |
+| [0007](0007-host-flight-law.md) | Host-buildable flight law | Accepted: implemented on `flight-law`; bench 1.1 (as round-A B4), 1.3, 1.4 passed 2026-11-14 on `round-a`; 1.2 and the `loop_stages` compare due |
 | [0009](0009-attitude-boot-seed.md) | Seed the attitude at boot; refuse arming until settled | Draft: replay passed (19° → 0.7° on LOG_0119); reboot-in-air behaviour to decide |
 | [0010](0010-mag-axis-alignment.md) | Magnetometer axis alignment | Draft, implemented on `mag-axes`: bench 0.1.5 a passed, tilted dip confirms the alignment; b (settled headings) and c (tilted rests, missed its criteria) to redo; dart after its magnet is removed |
 
