@@ -78,6 +78,12 @@ A disarm (any path: gesture, kill switch, failsafe, RPC) stops the engines on th
 DShot frame; the double beep follows once they have spun down, so after a run at power
 it comes a second or two late. Throttle up during the arm beep cuts it short. A beep
 that cannot play within 4 s (an engine never reads at rest) is dropped.
+
+On the bench (RPC builds), `beep <1-5>` in the TUI (`elle direct beep 3`, MCP `beep`)
+sends one DShot beep command through the engines, disarmed only, once they are at
+rest. AM32 plays 1 and 5 as its default tone, 2 as the "changed" tone, 3 and 4 as two
+short tunes; `beep_volume` sets the loudness. The startup melody is not one of them:
+AM32 plays it only when its app starts (`esc run` in ESC-config mode).
 Engine arming at power-up is a separate 2 s MotorStop burst (`ARM_DURATION_MS`) that
 the ESCs need before they accept throttle; it is not the flight-controller arm.
 
@@ -206,6 +212,13 @@ Available in flight mode and with `rpc-rc`. Requires all of:
 Event 120 confirms the tap. CH7 selects which calibration starts. This cannot start an
 autotune: autotune only starts while armed, on an off→pitch/roll transition.
 
+Setting the aircraft down sharply can count as a double-tap, and with the LED out of
+sight a calibration can start (and save) unnoticed. Builds with the `tap-cal-lock`
+feature never enable tap detection: no event 120, nothing starts. They log event 121
+once at boot (in the SD log; it fires before a host attaches), and `elle mcp`'s build
+info lists `tap-cal-lock`. Calibrate those over RPC (`mag cal start`, `level cal
+start`), or flash a build without the feature.
+
 ## PID autotune
 
 A relay test: the controller swings the attitude setpoint ± the relay amplitude and
@@ -231,7 +244,7 @@ dart.
   within 3× (up or down) of the gains flown before the run. Ki is not ratio-limited —
   the flown Ki is deliberately far below what the tuning rules give. A failed check
   restores the previous gains and fires event 94 (*rejected*). To move gains further
-  than 3×, set them by hand (`pid`) or tune again from the new result.
+  than 3×, set them by hand (`pid`; any gain the flash loader accepts, scale 5.0 included, event 104 if not) or tune again from the new result.
 - Safety abort, event 93, gains restored and setpoint override cleared:
   - timeout (60 s, or 10 s after settling with no oscillation);
   - pitch or roll beyond ±20° (or non-finite) at any point, settling included;
@@ -274,6 +287,12 @@ Nothing here has run on hardware yet (TEST_PLAN 6.11).
    them, or the CLI's short names). Only the settings bytes (5..48) change; the
    firmware writes, reads back and compares (event 177; a failure is 175/176). The
    host prints what changed.
+   **Startup melody:** `esc melody left <rtttl|file|clear>` writes the tune AM32
+   plays when its app starts (bytes 48..176 only, verified the same way). RTTTL text
+   (`name:d=4,o=5,b=140:c,e,g,2c6`, at most 62 notes and pauses), a file holding
+   RTTTL or the 128-byte binary the relay CLI downloads, or `clear` for the default
+   tones. `esc run left` plays it (the app starts, then drops back to the bootloader
+   ~2 s later); `esc show` prints the current one.
 7. **Restore:** `esc restore left <file>`: settings, melody and CAN from the backup;
    boot and version bytes from the ESC. A backup from another EEPROM layout version is
    refused.
@@ -369,10 +388,12 @@ when built with `defmt-logging`.
 | 83 | Attitude held: no new IMU sample for 2 control ticks; the controller flies on the last one for up to 20 ms |
 | 90–94 | Autotune started / complete / aborted / safety abort / rejected |
 | 100–103 | PID saved / save failed / loaded / nothing saved |
+| 104 | PID gains refused over RPC: out of the range the flash loader accepts (kp/ki/kd/scale 0–100, i_limit 0–1000) |
 | 110–116 | Mag cal started, complete, failed, saved, cleared, loaded, nothing saved |
 | 117 / 118 | Mag field implausible (corrected magnitude outside 0.15–0.85 G) for 0.5 s, or the raw reading frozen for 2 s and still frozen 0.5 s later / fit again for 5 s. Reported only: the AHRS keeps fusing it (`MAG_GATE_ENFORCED` off) |
 | 119 | Mag spikes rejected (median-of-3; at most one event per 10 s) |
 | 120 | Double-tap detected |
+| 121 | Tap calibration locked: a `tap-cal-lock` build, at boot; tap detection is off, so 120 never appears |
 | 130 / 131 / 132 | Heading hold engaged / disengaged / target set |
 | 140 / 141 | GNSS configuration timeout / partially accepted |
 | 150–158 | Level cal started, complete, failed moving (or refused armed), failed tilted, saved, save failed, cleared, loaded, nothing saved |
