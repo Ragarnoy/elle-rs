@@ -7,6 +7,26 @@ the surface they break: operator behaviour, RPC ICD, flash profile, ULog or even
 ## [Unreleased]
 
 ### Changed
+- Eagle left elevon trim +150 → +100 µs (tuning, eagle only): new servos, zeroed
+  flush on the bench with the `servo-zeroing` skill; right stays −100. Upward travel
+  now stops at mixer 0.8 on both sides (left was 0.7).
+- `elle mcp` `set_elevons` takes `hold_s` (host tool): it keeps the position up to
+  120 s by pinging. Without it, while disarmed, the surfaces still return to center
+  ~0.3 s after the call. Used by the new `servo-zeroing` skill.
+- Eagle elevon trims left +50 → +150 µs, right +100 → −100 µs, `MAX_TRIM_US`
+  100 → 150 (tuning, eagle only; round A): after linkage changes both elevons sat
+  low at their neutrals (right ~7 mm); the new values are flush on the bench. Upward
+  travel now stops at mixer 0.7 left and 0.8 right (`ELEVON_*_MIX_MAX`).
+- Eagle pitch gains 0.45 / 0.020 / 0.16 → 0.35 / 0.020 / 0.02 (tuning, eagle only;
+  round A): LOG_0082 flew a 3–4 Hz pitch limit cycle, which a closed-loop sim puts
+  on kd against the ~55 ms loop delay (estimate). A saved flash PID profile still
+  overrides these.
+- Control law moved into `elle_control::flight_law::FlightLaw` (internal, no
+  surface; proposal 0007): `FlightController::update()` is now one `FlightLaw::step`
+  plus the PWM write and events. Behaviour is unchanged, shown by running the old and
+  new controllers side by side on a scripted and a flight-derived input stream, bit
+  for bit. On target the PWM write and the attitude-age read move by a few µs
+  (`controller.pwm_counter_us`, `att_age_us`).
 - Control tick phase-locked to the elevon PWM (timing): ticks start 1.5 ms
   (`CONTROL_PWM_LEAD_US`) before a PWM wrap, so a command reaches the servos ~1.3 ms
   after it is written on every boot, instead of anywhere from 0 to 5 ms (fixed per
@@ -38,6 +58,17 @@ the surface they break: operator behaviour, RPC ICD, flash profile, ULog or even
   75 µs nose-up. LOG_0082 held ~100 µs nose-down and ~50 µs left roll in level
   flight, gliding included.
 
+### Fixed
+- Eagle magnetometer axes (operator behaviour, ULog; proposal 0010): the MMC5616WA
+  sits a quarter turn round from the IMU on the rev A board, and its field was fused
+  as if their axes were parallel, so the eagle's heading read ~90° off and shifted
+  with tilt. The offset-corrected field is now turned onto the IMU's axes
+  (`MAG_AXES_YAW_DEG`, eagle 90°) before the mount. Stored mag calibrations stay
+  valid. Raw mag (TUI, `GetMagnetometer`, `magnetometer_data`) is unchanged. The dart
+  keeps 0° until its magnet is removed and a ground tumble confirms the mapping.
+  New ULog info entry `elle_mag_axes_deg`; `elle-replay --mag-axes DEG` replays
+  older logs with the alignment applied.
+
 ### Added
 - Engine beep on demand (RPC ICD, operator behaviour, bench): new endpoint
   `elle/engine/beep` (`u8` 1-5 → `AckResp`), TUI and `elle direct` `beep <1-5>`, MCP
@@ -63,6 +94,9 @@ the surface they break: operator behaviour, RPC ICD, flash profile, ULog or even
   the `BUILD_FEATURE_TAP_CAL_LOCK` bit in `GetBuildInfo` report the lock. RPC
   `mag cal` / `level cal` still work. Without the feature nothing changes. On the eagle a sharp set-down during a bench session
   started a mag calibration unnoticed (no LED) and overwrote a good one (LOG_0117).
+- Build id in the ULog header (ULog, additive): an info record `ver_sw_git` holds
+  the build's `git describe`, `-dirty` when the tree had uncommitted changes
+  (now also caught for unstaged source edits). `ver_sw` is unchanged.
 - AM32 ESC configuration from the TUI, `elle direct esc …` and `elle mcp`
   (operator behaviour, RPC ICD, event codes; proposal 0002). RPC builds can reboot
   into an ESC-config mode: no DShot, the engine pins carry a one-wire UART to each

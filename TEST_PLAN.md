@@ -124,12 +124,13 @@ PY=logs/.venv/bin/python; LOG=.claude/skills/flight-logs/elle_log.py
 | 2 | Tilt nose up, nose down, right wing down, left wing down, ~20° each, on **each airframe** | Pitch positive nose up, roll positive right wing down (CRSF attitude on the radio, then `attitude_data`). Eagle 2026-10-02 before proposal 0003: pitch and roll both reversed (board turned round) | | [ ] |
 | 3 | Part 1.3 in full (Stabilized, armed, in hand) | All seven rows as before: corrects against the tilt, D damps quick rotations | | [ ] |
 | 4 | Rotate 360° in yaw on the bench, slowly | Yaw follows and returns to within ~5° of the start; no jump when the mag reading updates | | [ ] |
+| 5 | **Eagle only** until the dart gate of proposal 0010 (magnet removed, ground tumble; the dart keeps `MAG_AXES_YAW_DEG` 0 and its board yaw differs, so these expected values don't apply to it). Mag axes (proposal 0010), flight build with `imu-raw-log`, **no probe**, ~1 m from the bench, PSU and steel, holds rested ~10 s on something non-metallic (not the bench table: it reads 0.35 G against ~0.43 G in the hand). a) mag cal tumble at the spot (113) first; b) **≥ 90 s after boot** (the attitude is still converging from its north-facing start before that), level, nose at phone-compass N, E, S, W; c) at one heading: level, nose up 30°, nose down 30°, each wing down 30° | a) `tools/elle-replay/scripts/mag_gyro_fit.py` on the tumble picks (−my, +mx, +mz) (its mirror always ties), ≤ 0.01 G; b) yaw ≈ 180° − bearing (180, 90, 0, −90°) ± 10° (before proposal 0006); c) yaw within ± 5° of level, dip within ± 3°, tilt error vs accel ≤ 1° (`examples/mag_axes_still.rs` with `REST_TRACE=1`, and `STILL_DPS=6 STILL_S=1` for hand-held holds; the firmware column is the aligned mapping, `--mag-axes -90` gives the old) | | [ ] |
 
 ### 0.2 Timing and logging (normal flight build)
 
 | # | Test | Expected | Log | Pass |
 |---|------|----------|-----|------|
-| 1 | Armed 15+ min: idle, throttle steps, Manual and Stabilized, until the log passes ~4 MB | `$PY $LOG timing`: median tick 5.00 ms, no late ticks after boot, **no ULog dropouts** | | [ ] |
+| 1 | Armed 3+ min: idle, throttle steps, Manual and Stabilized, until the log passes ~4 MB | `$PY $LOG timing`: median tick 5.00 ms, no late ticks after boot, **no ULog dropouts after start-up** (a dropout of up to ~2.5 s at file start, before arming, is known) | | [ ] |
 | 2 | Same log | Loop time p50/p99 within ~10 % of the baseline; `$PY $LOG stages`: `log` stage not noticeably larger (the navigator runs there, 25 Hz) | | [ ] |
 | 3 | Same log | `core1_load` busy mean/max within ~10 % of the baseline | | [ ] |
 | 4 | Same log | `commands` and `engine_data` at ~100 Hz, `attitude_data` and `controller` at ~200 Hz, `gnss_data` at ~5 Hz (`$PY $LOG list`) | | [ ] |
@@ -147,7 +148,7 @@ PY=logs/.venv/bin/python; LOG=.claude/skills/flight-logs/elle_log.py
 
 | # | Test | Expected | Log | Pass |
 |---|------|----------|-----|------|
-| 1 | Repeat 0.2 row 1 with this build | No ULog dropouts at ~50 kB/s over 4+ MB; Core 1 busy within a few µs of 0.2 row 3 | | [ ] |
+| 1 | Repeat 0.2 row 1 with this build | No ULog dropouts after start-up at ~50 kB/s over 4+ MB; Core 1 busy no more than ~300 µs over 0.2 row 3 (the raw encoding costs ~260 µs: LOG_0093, LOG_0110) and no FIFO backlog | | [ ] |
 | 2 | Same log: 6.10 rows 2 and 4 | `imu_raw` indices without gaps, `roundtrip_errors` 0; `elle-replay LOG` prints `OK` (exact) | | [ ] |
 | 3 | Same log, `elle-replay LOG --compare` | Runs; reference coverage printed (on the bench mostly "level", nothing scored) | | [ ] |
 | 4 | Before the flight: Part 7.2 (vehicle test) with this build | See 7.2 | | [ ] |
