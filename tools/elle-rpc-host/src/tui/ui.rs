@@ -711,8 +711,9 @@ fn draw_telemetry(f: &mut Frame, area: Rect, state: &AppState) {
                 c.pitch_correction_cp as f32 / 10000.0,
                 c.roll_correction_cp as f32 / 10000.0,
             )),
+            // Mixer pulses: before the trim and the right servo's inversion.
             Line::from(format!(
-                "  Elevon L={} R={}  Eng L={} R={}",
+                "  Elevon mix L={} R={}  Eng L={} R={}",
                 c.elevon_left_us, c.elevon_right_us, c.engine_left_dshot, c.engine_right_dshot,
             )),
             engine_line,

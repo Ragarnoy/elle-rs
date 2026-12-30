@@ -168,7 +168,8 @@ pub enum Source {
     Rc,
     /// Per-engine eRPM, throttle, targets, telemetry.
     Engine,
-    /// Controller output: setpoints, corrections, elevon pulses, heading hold.
+    /// Controller output: setpoints, corrections, heading hold, and the
+    /// elevons' mixer pulses (`elevon_*_us`: before trim, not the written ones).
     Controller,
     /// Control loop and IMU timing (performance-monitoring builds).
     Perf,
@@ -1594,7 +1595,9 @@ impl ElleMcp {
         with rpc-rc). Works disarmed: surface checks. Disarmed, the surfaces return to center \
         ~0.3 s after the call (host failsafe) unless `hold_s` keeps the link up that many \
         seconds (max 120). A new call, disarm, emergency_stop, arm or losing the link ends the \
-        hold. `read controller` gives the pulses actually written."
+        hold. `read controller` shows the command landed, but its elevon_*_us are the mixer's \
+        pulses, not the written ones: written left = elevon_left_us + left trim, written right = \
+        3000 - elevon_right_us + right trim. In failsafe they are the trimmed centers instead."
     )]
     async fn set_elevons(&self, Parameters(r): Parameters<ElevonsReq>) -> ToolResult {
         self.cancel_elevon_hold().await;
