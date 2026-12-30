@@ -228,8 +228,8 @@ the arming diagram and a new IMU state diagram.
   zero on all three axes. A live 20-bit accelerometer does not produce that: 1 LSB is
   61 µg, well under its noise.
 - A rejected sample is not fused, published, recorded or counted as a heartbeat. The check
-  comes before the level cal, which today averages the zeros in: a few pull nothing off
-  level, an all-zero run ends as "tilted" (153), which sends the operator looking for the
+  comes before the level cal, which today averages the zeros in: a few only
+  shorten the mean, an all-zero run ends as "tilted" (153), which sends the operator looking for the
   wrong fault. The gyro-bias estimator already skips a sample without gyro data.
 - Each rejected sample adds 1 ms to the missing time of step 2, unless it lies in a gap
   that counts in full anyway. This is for the likeliest bad joint, one that comes and
@@ -275,7 +275,9 @@ would turn a frozen attitude, which Manual can still fly, into a reset.
 - The unreachable error arm, with its 1 s sleep, is removed.
 - Whether attitude control resumes is step 2's rule, unchanged. An IMU that resets itself
   is back after ~60 ms (10 ms to notice, 1.5 ms, 50 ms to settle), inside the limit; a
-  second time within 10 s is not. The discarded samples are part of the gap.
+  second time within 10 s is not. The discarded samples are part of the gap, so a silence
+  that would have ended by itself after 50 ms now also goes over the limit: sticks, not a
+  wrong attitude.
 - Before the first arm of a normal boot a re-initialisation is a new start: bias window
   again, attitude converging as after any boot.
 
