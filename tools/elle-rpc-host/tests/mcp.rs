@@ -28,6 +28,8 @@ struct Fc {
     pings: u32,
     disarms: u32,
     heading_cdeg: Option<i16>,
+    /// The navigator's home distance: `None` is NaN, "not valid".
+    home_dist_m: Option<f32>,
     autotune: Option<StartAutotuneReq>,
     aborts: u32,
     /// The fake ESC's 192-byte settings, and how often it was written.
@@ -222,6 +224,23 @@ async fn run_fc(
             let r: SetHeadingHoldReq = postcard::from_bytes(&frame.body).unwrap();
             fc.lock().unwrap().heading_cdeg = r.enabled.then_some(r.heading_cdeg);
             reply!(SetHeadingHoldEndpoint, ok);
+        } else if key_is::<GetNavEndpoint>(&k) {
+            let home_dist_m = fc.lock().unwrap().home_dist_m.unwrap_or(f32::NAN);
+            reply!(
+                GetNavEndpoint,
+                NavResp {
+                    available: true,
+                    status: 0,
+                    fix_age_ms: 0,
+                    pos_n_m: 0.0,
+                    pos_e_m: 0.0,
+                    home_dist_m,
+                    home_bearing_deg: 0.0,
+                    alt_rel_m: 0.0,
+                    track_error_m: 0.0,
+                    bank_demand_deg: 0.0,
+                }
+            );
         } else if key_is::<StartAutotuneEndpoint>(&k) {
             fc.lock().unwrap().autotune = Some(postcard::from_bytes(&frame.body).unwrap());
             reply!(StartAutotuneEndpoint, ok);
@@ -404,6 +423,24 @@ async fn wait_for_sees_the_operator_act() {
         .await
         .unwrap_err();
     assert!(e.contains("no numeric field"), "{e}");
+}
+
+#[tokio::test]
+async fn wait_for_waits_out_a_field_that_is_not_valid_yet() {
+    let r = rig(Options::default()).await;
+    let args = |timeout_s: f64| {
+        json!({"what": "nav", "field": "home_dist_m", "op": "lt", "value": 5,
+               "timeout_s": timeout_s, "rate_hz": 20})
+    };
+    let e = r.call("wait_for", args(0.3)).await.unwrap_err();
+    assert!(e.contains("timed out") && e.contains("null"), "{e}");
+    let fc = r.fc.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        fc.lock().unwrap().home_dist_m = Some(2.0);
+    });
+    let w = r.json("wait_for", args(3.0)).await;
+    assert_eq!(w["value"], json!(2.0));
 }
 
 #[tokio::test]

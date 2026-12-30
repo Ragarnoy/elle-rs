@@ -624,6 +624,13 @@ fn field(v: &Value, path: &str) -> Option<f64> {
     all.into_iter().find(|(p, _)| p == path).map(|(_, x)| x)
 }
 
+/// Whether `path` names a field that has no value yet: a NaN reads as null.
+fn is_null(v: &Value, path: &str) -> bool {
+    let pointer = path.replace(['.', '['], "/").replace(']', "");
+    v.pointer(&format!("/{pointer}"))
+        .is_some_and(Value::is_null)
+}
+
 fn compare(x: f64, op: Op, v: f64) -> bool {
     match op {
         Op::Lt => x < v,
@@ -1165,33 +1172,38 @@ impl ElleMcp {
     #[tool(
         description = "Poll a source until a field meets a condition (e.g. attitude \
         pitch_deg gt 15 while the operator tilts the nose up). Returns the value and how long \
-        it took, or an error on timeout with the last value seen."
+        it took, or an error on timeout with the last value seen. A null field (not valid yet, \
+        e.g. GNSS accuracy before a fix) is waited out."
     )]
     async fn wait_for(&self, Parameters(r): Parameters<WaitForReq>) -> ToolResult {
         let client = self.client().await?;
         let started = Instant::now();
         let end = started + limit_secs(r.timeout_s);
         let mut ticker = tokio::time::interval(period(r.rate_hz));
-        let mut last = None;
+        let mut last = "nothing read".to_string();
         while Instant::now() < end {
             ticker.tick().await;
             let Ok(v) = read_source(&client, r.what).await else {
                 continue;
             };
             let Some(x) = field(&v, &r.field) else {
+                if is_null(&v, &r.field) {
+                    last = "null (not valid)".to_string();
+                    continue;
+                }
                 return Err(format!(
                     "no numeric field `{}` in {:?}: {}",
                     r.field, r.what, v
                 ));
             };
-            last = Some(x);
+            last = x.to_string();
             if compare(x, r.op, r.value) {
                 return to_text(&json!({"met": true, "value": x,
                     "after_s": started.elapsed().as_secs_f64()}));
             }
         }
         Err(format!(
-            "timed out after {:.1} s; last {} = {:?}",
+            "timed out after {:.1} s; last {} = {}",
             r.timeout_s, r.field, last
         ))
     }
