@@ -354,7 +354,7 @@ pub async fn run(cmd: DirectCommand) -> Result<()> {
             )
             .await??;
             if ack.success {
-                println!("Throttle: {percent}%");
+                println!("Throttle requested: {percent}% (ignored by rpc-rc builds)");
             } else {
                 println!("Failed: {}", ack.error_code);
             }
@@ -366,7 +366,7 @@ pub async fn run(cmd: DirectCommand) -> Result<()> {
             )
             .await??;
             if ack.success {
-                println!("Elevons: {left}, {right}");
+                println!("Elevons requested: {left}, {right} (ignored by rpc-rc builds)");
             } else {
                 println!("Failed: {}", ack.error_code);
             }
@@ -499,7 +499,9 @@ pub async fn run(cmd: DirectCommand) -> Result<()> {
                 let ack =
                     timeout(CMD_TIMEOUT, client.send_resp::<StartMagCalEndpoint>(&())).await??;
                 if ack.success {
-                    println!("Mag cal started — rotate board in all orientations for ~30s");
+                    println!(
+                        "Mag cal requested (refused while armed) — rotate board in all orientations for ~30s"
+                    );
                 } else {
                     println!("Failed: {}", ack.error_code);
                 }

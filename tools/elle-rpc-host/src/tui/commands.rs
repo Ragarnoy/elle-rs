@@ -450,7 +450,7 @@ async fn cmd_throttle(client: &HostClient<WireError>, percent: u8) -> CommandRes
         )
         .await,
         "Throttle",
-        format!("Throttle: {percent}%"),
+        format!("Throttle requested: {percent}% (ignored by rpc-rc builds)"),
     )
 }
 
@@ -462,7 +462,7 @@ async fn cmd_elevon(client: &HostClient<WireError>, left: i8, right: i8) -> Comm
         )
         .await,
         "Elevon",
-        format!("Elevons: L={left} R={right}"),
+        format!("Elevons requested: L={left} R={right} (ignored by rpc-rc builds)"),
     )
 }
 
@@ -474,7 +474,7 @@ async fn cmd_mode(client: &HostClient<WireError>, mode: ControlMode) -> CommandR
         )
         .await,
         "Mode",
-        format!("Mode: {mode:?}"),
+        format!("Mode requested: {mode:?} (ignored by rpc-rc builds)"),
     )
 }
 
@@ -582,7 +582,7 @@ async fn cmd_ulog_stop(client: &HostClient<WireError>) -> CommandResult {
     handle_ack(
         timeout(CMD_TIMEOUT, client.send_resp::<StopULogEndpoint>(&())).await,
         "ULog stop",
-        "ULog recording stopped".into(),
+        "ULog stop requested (REC goes out)".into(),
     )
 }
 
@@ -769,7 +769,7 @@ async fn cmd_autotune_abort(client: &HostClient<WireError>) -> CommandResult {
     handle_ack(
         timeout(CMD_TIMEOUT, client.send_resp::<AbortAutotuneEndpoint>(&())).await,
         "Autotune abort",
-        "Autotune aborted".into(),
+        "Autotune abort requested".into(),
     )
 }
 
@@ -805,7 +805,8 @@ async fn cmd_mag_cal_start(client: &HostClient<WireError>) -> CommandResult {
     handle_ack(
         timeout(CMD_TIMEOUT, client.send_resp::<StartMagCalEndpoint>(&())).await,
         "Mag cal start",
-        "Mag cal started — rotate board in all orientations for ~30s".into(),
+        "Mag cal requested (refused while armed) — rotate board in all orientations for ~30s"
+            .into(),
     )
 }
 
