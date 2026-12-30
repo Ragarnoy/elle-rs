@@ -151,7 +151,7 @@ gentle roll back to the left.
 |--------|---------------------------|-----|---------|
 | **A. As now**, documented | 1499 / 1499 | Nothing moves on the bench. Centred elevons don't fight a glide: the nose is free to drop and keep speed (trimmed glide not measured) | No pitch or roll control in the air until the re-arm or CH6 Manual; a bank is never levelled |
 | **B. Sticks drive the elevons**, as in Manual | 1120 / 1878: near full throw, rolling **further right** | Simple; a stick always does something; nothing moves unless a stick does | The same stick means something else than half a second before, on an aircraft already banked, and changes back at the re-arm. In AltitudeHold sticks that did nothing suddenly do everything |
-| **C. The attitude controller keeps running**, engines off | 1615 / 1384 | The pilot has the aircraft from before the loss, minus thrust. Same meaning before, during and after the re-arm. It is what `STATE_DIAGRAMS.md` already says ("the mode follows CH6 armed or not"). Surface directions can be checked before flight without arming | Elevons react to handling on the ground, disarmed, kill off, CH6 not in Manual. Until 0009 lands they also follow the false tilt after boot. **Centred sticks hold 0° pitch without thrust, which ends in a stall unless the pilot lowers the nose** |
+| **C. The attitude controller keeps running**, engines off | 1615 / 1384 | The pilot has the aircraft from before the loss, minus thrust. In Stabilized the sticks mean the same before, during and after the re-arm. It is what `STATE_DIAGRAMS.md` already says ("the mode follows CH6 armed or not"). Surface directions can be checked before flight without arming | Elevons react to handling on the ground, disarmed, kill off, CH6 not in Manual. Until 0009 lands they also follow the false tilt after boot. **Centred sticks hold 0° pitch without thrust, which ends in a stall unless the pilot lowers the nose** |
 | **D. C, only after a disarm in the air** | 1615 / 1384 | Quiet bench | Nothing tells the air from the ground, so it becomes "was armed since boot": the same movement, with a hidden condition |
 
 The dart gives the same picture (1592 / 1407 before; B 1120 / 1878; C 1582 / 1416). C
@@ -187,8 +187,8 @@ launches when high and slow ([`OPERATIONS.md`](../OPERATIONS.md#launch-eagle)).
   find CH6 to get anything), or level hold as when armed (rejected: a stall the pilot
   can't prevent).
 - Not proposed: a nose-down setpoint while disarmed. It would help a pilot who does
-  nothing, but the glide attitude isn't known. The glide flight below measures it; if the
-  loss of speed at 0° turns out quick, add it before step 3 is accepted.
+  nothing, but the glide attitude isn't known. The glide flight below shows which pitch
+  holds speed; the owner can then add it before accepting step 3.
 
 **Engines back in the air** (for OPERATIONS.md):
 
@@ -209,10 +209,10 @@ Under C, while disarmed:
   armed, is a prerequisite in both loops.
 - CH6 Manual gives direct control, as now.
 - Events 80 and 83 can now fire. They report only while the controller is on, which
-  today means armed (host run: disarmed, held sample at 10 ms → 83, expired at 20 ms → 80;
-  neither today). A flash save while disarmed pauses Core 1, so a PID or calibration save
-  can bring them, and when the sample expires the sticks drive the elevons directly until
-  the next one. Kept, not silenced: in a glide they are real.
+  today means armed (host run: disarmed, held sample at 10 ms → 83, expired at 20 ms →
+  80; neither today). A flash save while disarmed pauses Core 1, so a PID or calibration
+  save can bring them, and when the sample expires the sticks drive the elevons directly
+  until the next one. Kept, not silenced: in a glide they are real.
 
 ### RPC builds and `stop`
 
@@ -255,14 +255,14 @@ positions until the next arm, needs a new latch in the law and a rule for cleari
 
 OPERATIONS.md: firmware modes table, *Throttle gesture*, *RPC*, *Kill switch*,
 *Failsafe* (the "Restored" row plus the "engines back in the air" procedure above),
-*Flight modes*, `stop` with `rpc-rc`, events 24, 80 and 83. STATE_DIAGRAMS.md: the arming diagram gains the low step, and
-`K → D` and `H → D` really clear.
+*Flight modes*, `stop` with `rpc-rc`, events 24, 80 and 83. STATE_DIAGRAMS.md: the
+arming diagram gains the low step, and `K → D` and `H → D` really clear.
 
 ## Design
 
 - `elle-control/src/arming.rs`: the three-step gesture; `needs_low()` for the FM text
-  (`FlightLaw` answers false with `explicit_arming_only`);
-  a pure `explicit_arm_check(last raw throttle, frame age, kill) -> Result<(), ArmRefusal>`.
+  (`FlightLaw` answers false with `explicit_arming_only`); a pure
+  `explicit_arm_check(last raw throttle, frame age, kill) -> Result<(), ArmRefusal>`.
 - `elle-control/src/flight_law.rs`: `arming.update` takes the raw channel for `Raw`
   commands in every mode; `norm.throttle * 2047` goes. For decision 2, `armed` in the
   controller's condition becomes `armed || (!explicit_arming_only && !locked)`, and
@@ -427,6 +427,9 @@ pilot does the strokes that would give thrust back. Timed from the RC log (`comm
 
 Record the medians and the worst cases. Times the sink rate, they are metres. The owner
 decides B or C on those numbers.
+
+**First flight after steps 3 and 4.** Before launch, disarmed in Stabilized: elevons
+correct a tilt and follow the sticks. No dropout is provoked in the air.
 
 ## Rollback
 
