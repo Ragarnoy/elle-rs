@@ -2,7 +2,7 @@
 
 | | |
 |-|-|
-| Status | Draft: two decisions for the owner (below); no code written |
+| Status | Draft: two decisions for the owner (below), accepted [step by step](#landing-order); no code written |
 | Airframes | both |
 | Date | 2026-12-30 |
 | Version impact | breaking ([rules](../VERSIONING.md#bump-rules)): the arming gesture and what Stabilized does while disarmed |
@@ -66,7 +66,7 @@ was at the loss (arming part of A and B from host runs):
 | Option | For | Against |
 |--------|-----|---------|
 | **A. High-low, as now** (fix F212, F202 and F242 only) | Quickest restart from cruise | Pulling to zero after a failsafe or kill arms (F2). Whether the short restart works depends on where the stick was |
-| **B. Low-high-low** | Pulling to zero never arms, whatever came before. One rule for boot, kill, failsafe and restore. Unchanged for a normal pre-flight: the stick is already at zero | One extra down-up to restart from cruise; a boot with the stick up needs it too, including a reboot in the air |
+| **B. Low-high-low** | Pulling to zero never arms, whatever came before. One rule for boot, kill, failsafe and restore. Unchanged for a normal pre-flight: the stick is already at zero | One extra down-up to restart from cruise; a boot with the stick up needs it too, including a reboot in the air. Every loss starts it over, so it needs a longer stretch of clean link than A: at the edge of range the engines may stay off |
 | **C. B, but for `RELIGHT_WINDOW_MS` (say 5 s) after a loss while armed, A applies** | Quick restart after a short dropout. Kill, disarm and boot get B | The likeliest F2 case is a dropout at low height, a crash, and a pull to zero within seconds: exactly inside the window, and the aircraft then stays armed with no limit. A rule that depends on time is hard to practise, and `ArmingState` needs a clock |
 | **D. Re-arm by itself when the link returns** | No restart needed | Engines start without the pilot asking, on the ground too. Rejected |
 | **E. An arm switch** | Unambiguous, no stick movement | CH5–CH8 are taken; needs a free channel and a radio change on both aircraft. Worth its own proposal; it would replace this gesture |
@@ -78,11 +78,19 @@ It also fails in the right direction: a pilot who forgets and only does down-up 
 thrust, and repeating the same pump gives it. Nothing refuses a restart in the air
 otherwise: no timer, no attitude check (0009's guard is latched on the ground).
 
+**Repeated dropouts** are B's real cost. At the edge of range one loss is rarely the
+only one, and each gap over 300 ms clears the gesture. From cruise, A needs the link for
+one pull to zero; B needs it for down, up, down without a gap. Keeping the progress over
+a gap would not be safe: the stick may have moved unseen, and "stick low when the link
+returns" would arm, which is F2 again. What helps is flying back towards the pilot,
+which decision 2 allows between the gaps.
+
 What B costs in seconds and height is **not known**. The extra stroke pair is probably
 around a second, but nobody has timed it, and neither aircraft's unpowered sink rate is
-measured. So B carries a gate before `Accepted`: the relight drill below. If the owner
-finds the extra time unacceptable, C is the fallback, with its window as short as the
-drill allows; the state machine is the same plus one entry.
+measured. So the gesture carries a gate: the glide flight and the relight drill below,
+both possible on today's firmware, **before** the owner chooses. If the extra time is
+unacceptable, C is the fallback, with its window as short as the drill allows; the state
+machine is the same plus one entry.
 
 ### What clears it
 
@@ -252,7 +260,8 @@ OPERATIONS.md: firmware modes table, *Throttle gesture*, *RPC*, *Kill switch*,
 
 ## Design
 
-- `elle-control/src/arming.rs`: the three-step gesture; `needs_low()` for the FM text;
+- `elle-control/src/arming.rs`: the three-step gesture; `needs_low()` for the FM text
+  (`FlightLaw` answers false with `explicit_arming_only`);
   a pure `explicit_arm_check(last raw throttle, frame age, kill) -> Result<(), ArmRefusal>`.
 - `elle-control/src/flight_law.rs`: `arming.update` takes the raw channel for `Raw`
   commands in every mode; `norm.throttle * 2047` goes. For decision 2, `armed` in the
@@ -268,12 +277,17 @@ OPERATIONS.md: firmware modes table, *Throttle gesture*, *RPC*, *Kill switch*,
 
 ### Landing order
 
-1. The oracle (next section), test only.
-2. F202 and F242: the kill clears on every tick, the RPC check, the second barrier.
-   Neither costs the pilot anything in the air, so they don't wait for the drill.
-   F18's fix comes with them.
-3. Decision 2.
-4. F212 and the low step. Never before 3: it would lengthen the time without sticks.
+The steps are **accepted one by one**, because they wait for different things. The
+status row names the accepted ones (for example "Accepted: steps 1–2; 3–4 draft"), and
+only those may be implemented. `Implemented` and `Verified` apply once all have landed,
+or the rest is withdrawn.
+
+| Step | Content | Can be accepted when |
+|------|---------|----------------------|
+| 1 | The oracle (next section), test only | Now; needs no proposal |
+| 2 | F202 and F242: the kill clears on every tick, the RPC check, the second barrier; F18's fix with them | Now: independent of both decisions, and it costs the pilot nothing in the air |
+| 3 | Decision 2 | Glide flight flown and read; F18 and F199 fixed |
+| 4 | Decision 1: F212 and the low step. Never before 3: it would lengthen the time without sticks | Glide flight and relight drill done, B or C chosen |
 
 ### The 0007 oracle (F157)
 
@@ -302,8 +316,11 @@ and would still need deleting.
 ## Interfaces
 
 - **Events:** 18 also from `rpc-rc`. New 24 `EVT_ARM_REFUSED_LINK`, "RPC arm refused:
-  no live RC link, or kill switch on" (19 is taken by 0009). Check that the unmerged
-  0006 uses neither. Host label and OPERATIONS.md row.
+  no live RC link, or kill switch on". It belongs with the safety events, but 10–18 are
+  used and 0009 takes 19, so that block is full; 24 is the next free code, inside the
+  CRSF block (20–29), whose subject is at least the same link. `event.rs` gets a "Safety,
+  continued" comment there, as GNSS has at 140. Check that the unmerged 0006 uses
+  neither. Host label and OPERATIONS.md row.
 - **RPC:** no type or endpoint changes. `arm` still answers "queued"; the result is the
   event and `GetStatus`.
 - **Flash:** none.
@@ -311,8 +328,10 @@ and would still need deleting.
 - **ULog:** no layout change. `controller` P and D terms are no longer always zero while
   disarmed in Stabilized (decision 2).
 - **CRSF telemetry / LED:** FM text `LOWTHR`, only while disarmed with the kill off, the
-  link good and the gesture in `NeedLow`, which means the stick is up. It hides
-  `WAIT H` / `NOHOME` no longer than that; `!FS!` still wins. LED unchanged.
+  link good and the gesture in `NeedLow`, which then means the stick is up. It hides
+  `WAIT H` / `NOHOME` no longer than that; `!FS!` and `ESCCFG` still win. LED unchanged.
+  In pure RPC the gesture never runs and would sit in `NeedLow` for the whole boot, so
+  `FlightLaw::needs_low()` is false with `explicit_arming_only`: no `LOWTHR` there.
 
 ## Flight-safety risks
 
@@ -322,7 +341,7 @@ and would still need deleting.
 | Pilot does the old down-up | No thrust | The same pump again gives it; `LOWTHR` while the stick is up |
 | Stick or trim never reaches raw 200 | Can't arm in Stabilized, as in Manual today | Found at pre-flight, not in the air: the first arming needs it too. Radio check in the bench rows |
 | Pump past 30 % while pulling up | None: engines are off until armed | Arming still only happens at zero thrust |
-| RC loss during the gesture | Starts again after the restore | By design |
+| RC loss during the gesture, or one dropout after another | The gesture starts over each time; the engines may never come back at the edge of range | Accepted cost of B, larger than A's: measured by the second drill. Sticks between the gaps (decision 2): turn back, nose down |
 | Decision 2: **level hold without thrust** | Speed bleeds off, then a stall; the eagle departs when slow | Procedure: nose down first, leave AltitudeHold. Sticks work in AltitudeHold while disarmed. Glide flight before the decision. Residual risk for a pilot who does nothing: worse than today in level flight, better in a bank |
 | Decision 2: re-arm in AltitudeHold | Nose comes up to 0° before there is thrust | Procedure; the throttle is at zero for a moment only |
 | Decision 2: attitude wrong (boot transient, IMU fault) | Surfaces follow it while disarmed | Same as armed Stabilized, engines off; CH6 Manual or kill. Stale attitude falls back to the sticks, as now |
@@ -347,6 +366,8 @@ and would still need deleting.
   The change only removes ways to arm.
 - New `FlightLaw` test: all 2048 raw values in the three modes: high from 614, arms at
   ≤ 200 only, DShot 0 / 0 on the arming tick; normalized commands never arm.
+- `needs_low()`: true at boot with the stick up, after each clear with the stick up,
+  false once it has been down; always false with `explicit_arming_only`, armed or not.
 - `explicit_arm_check`: no frame; age 200 / 201 ms; kill on; raw 200 / 201.
 - `check_failsafe` through the shims: Lost, `arm()`, next check: disarmed, safe
   positions, event 14. Pure RPC: `arm` as the first frame after silence still arms.
@@ -384,15 +405,28 @@ and would still need deleting.
 
 In `rpc-rc` builds a gesture sends no event 10 yet (F219): read `status` there.
 
-**Relight drill (gate for decision 1, before `Accepted`).** On the simulator or the
-bench, props off, with the real transmitter: stick at cruise, a helper calls the
-dropout, the pilot gets thrust back. Ten tries with two strokes, ten with four, timed
-from the RC log (`commands`). Record both medians and the worst case. The owner decides
-B or C on those numbers.
+**Glide flight (gate for steps 3 and 4; today's firmware, no new code).** Armed in
+Stabilized with the throttle at zero, the engines are off and the integrators at zero:
+exactly the disarmed state of decision 2. So the flight comes first, and the owner
+decides with its numbers. **It has the stall hazard described under *Airspeed*:** at a
+safe height, wings level, enter with speed, never from a climb; **lower the nose as the
+throttle closes**, never AltitudeHold; at the first wing drop or mushing, nose down and
+throttle up. A few glides of about 5 s, each at a steady nose-down stick, per airframe.
+A centred-stick glide is not required; if one is tried, last, high, and ended at once
+when the sink grows. From the log: sink rate (baro), pitch held, time from throttle up
+to thrust. No dropout is provoked in the air, and the aircraft stays armed.
 
-**Flight.** First flight after it, at a safe height in Stabilized: throttle to zero for
-5 s without disarming, to get the sink rate from the baro. That turns the drill's
-seconds into metres. No dropout is provoked in the air.
+**Relight drill (gate for step 4; today's firmware).** On the simulator or the bench,
+props off, with the real transmitter: stick at cruise, a helper calls the dropout, the
+pilot does the strokes that would give thrust back. Timed from the RC log (`commands`):
+
+1. One dropout: ten tries with two strokes (A), ten with four (B).
+2. Repeated dropouts: the helper calls a second one at a random moment during the
+   gesture, which has to start over. Ten tries each. Also note how long the link must
+   stay up for each gesture.
+
+Record the medians and the worst cases. Times the sink rate, they are metres. The owner
+decides B or C on those numbers.
 
 ## Rollback
 
