@@ -457,7 +457,11 @@ async fn events_are_buffered_labelled_and_awaited() {
     r.events.send((3, 16)).await.unwrap();
     tokio::time::sleep(Duration::from_millis(100)).await;
     let ev = r.json("events", json!({})).await;
-    let first = &ev["events"][0];
+    // The server's own note marks where this link began.
+    let note = &ev["events"][0];
+    assert_eq!(note["code"], json!(null));
+    assert!(note["label"].as_str().unwrap().contains("link attached"));
+    let first = &ev["events"][1];
     assert_eq!(first["code"], json!(16));
     assert_eq!(first["label"], json!(elle_rpc_host::events::label(16)));
 

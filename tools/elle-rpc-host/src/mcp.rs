@@ -11,6 +11,7 @@
 //! firmware fails safe 300 ms after the host goes quiet in pure RPC builds),
 //! and it disarms before disconnecting or exiting.
 
+use std::borrow::Cow;
 use std::collections::VecDeque;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -29,7 +30,7 @@ use tokio::sync::Mutex;
 use tokio::task::JoinHandle;
 use tokio::time::timeout;
 
-use crate::link::Link;
+use crate::link::{EVENT_DEPTH, EventSub, Link};
 
 /// How long one RPC request may take.
 const REQ_TIMEOUT: Duration = Duration::from_secs(2);
@@ -70,15 +71,16 @@ impl Default for Options {
     }
 }
 
-/// One firmware event, as buffered.
+/// One firmware event, as buffered. A note from the server itself (link
+/// attached, events lost) has no level and no code.
 #[derive(Clone, Debug, Serialize)]
 struct Event {
     seq: u64,
     /// Milliseconds since the server started.
     t_ms: u64,
-    level: u8,
-    code: u16,
-    label: &'static str,
+    level: Option<u8>,
+    code: Option<u16>,
+    label: Cow<'static, str>,
 }
 
 #[derive(Default)]
@@ -780,26 +782,27 @@ impl ElleMcp {
     /// A server already connected through `client` (tests: a fake device).
     pub async fn with_client(opts: Options, client: HostClient<WireError>) -> Result<Self, String> {
         let s = Self::new(opts);
-        s.attach(client, None).await?;
+        let events = client
+            .subscribe_multi::<LogTopic>(EVENT_DEPTH)
+            .await
+            .map_err(|e| format!("event subscription failed: {e:?}"))?;
+        s.attach(client, events, None).await;
         Ok(s)
     }
 
-    async fn attach(
-        &self,
-        client: HostClient<WireError>,
-        link: Option<Link>,
-    ) -> Result<(), String> {
-        let mut sub = client
-            .subscribe_multi::<LogTopic>(64)
-            .await
-            .map_err(|e| format!("event subscription failed: {e:?}"))?;
+    async fn attach(&self, client: HostClient<WireError>, mut sub: EventSub, link: Option<Link>) {
+        self.inner.push_note(
+            "link attached: the first events after this may have been queued since boot".into(),
+        );
         let inner = self.inner.clone();
         let events = tokio::spawn(async move {
             loop {
                 match sub.recv().await {
                     Ok(msg) => inner.push_event(msg.level, msg.code),
                     // Lost some to a slow consumer: keep the rest.
-                    Err(postcard_rpc::host_client::MultiSubRxError::Lagged(_)) => {}
+                    Err(postcard_rpc::host_client::MultiSubRxError::Lagged(n)) => {
+                        inner.push_note(format!("{n} events lost here (reader too slow)").into());
+                    }
                     Err(_) => return,
                 }
             }
@@ -809,7 +812,6 @@ impl ElleMcp {
             link,
             events,
         });
-        Ok(())
     }
 
     async fn client(&self) -> Result<HostClient<WireError>, String> {
@@ -850,7 +852,7 @@ impl ElleMcp {
     /// be enumerating, the firmware still booting). How long each stage took.
     async fn open_link(&self, limit: Duration) -> Result<Value, String> {
         let started = Instant::now();
-        let link = tokio::task::spawn_blocking(move || Link::connect_within(Some(limit)))
+        let mut link = tokio::task::spawn_blocking(move || Link::connect_within(Some(limit)))
             .await
             .map_err(|e| e.to_string())?
             .map_err(|e| format!("no RTT link within {} s: {e:#}", limit.as_secs()))?;
@@ -877,7 +879,8 @@ impl ElleMcp {
             }
             tokio::time::sleep(Duration::from_millis(200)).await;
         }
-        self.attach(client, Some(link)).await?;
+        let events = link.events.take().expect("fresh link");
+        self.attach(client, events, Some(link)).await;
         Ok(json!({
             "rtt_attached_s": (rtt_s * 10.0).round() / 10.0,
             "first_reply_s": (started.elapsed().as_secs_f64() * 10.0).round() / 10.0,
@@ -1012,6 +1015,14 @@ impl ElleMcp {
 
 impl Inner {
     fn push_event(&self, level: u8, code: u16) {
+        self.push(Some(level), Some(code), crate::events::label(code).into());
+    }
+
+    fn push_note(&self, text: Cow<'static, str>) {
+        self.push(None, None, text);
+    }
+
+    fn push(&self, level: Option<u8>, code: Option<u16>, label: Cow<'static, str>) {
         let mut log = self
             .events
             .lock()
@@ -1022,7 +1033,7 @@ impl Inner {
             t_ms: self.started.elapsed().as_millis() as u64,
             level,
             code,
-            label: crate::events::label(code),
+            label,
         };
         log.events.push_back(e);
         while log.events.len() > EVENT_LOG_LEN {
@@ -1037,7 +1048,9 @@ impl Inner {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         log.events
             .iter()
-            .filter(|e| e.seq > since && (codes.is_empty() || codes.contains(&e.code)))
+            .filter(|e| {
+                e.seq > since && (codes.is_empty() || e.code.is_some_and(|c| codes.contains(&c)))
+            })
             .cloned()
             .collect()
     }
@@ -1232,8 +1245,11 @@ impl ElleMcp {
     }
 
     #[tool(
-        description = "Firmware events buffered since connecting (numeric codes with labels, \
-        docs/OPERATIONS.md#event-codes). Each has a sequence number for `since_seq`."
+        description = "Firmware events buffered since the server started (numeric codes with \
+        labels, docs/OPERATIONS.md#event-codes). Each has a sequence number for `since_seq`. An \
+        entry with a null code is the server's own note: `link attached` (events before it are \
+        from an earlier link or boot; those right after it may have been queued since boot, \
+        stamped with the attach time), or events lost."
     )]
     async fn events(&self, Parameters(r): Parameters<EventsReq>) -> ToolResult {
         let mut ev = self.inner.events_after(r.since_seq, &r.codes);
@@ -1253,7 +1269,8 @@ impl ElleMcp {
         let since = r.since_seq.unwrap_or_else(|| self.inner.last_seq());
         let end = Instant::now() + limit_secs(r.timeout_s);
         loop {
-            if let Some(e) = self.inner.events_after(since, &r.codes).into_iter().next() {
+            let new = self.inner.events_after(since, &r.codes);
+            if let Some(e) = new.into_iter().find(|e| e.code.is_some()) {
                 return to_text(&json!(e));
             }
             if client.is_closed() {
@@ -1721,7 +1738,7 @@ impl ElleMcp {
             "next": if mode == EscBootMode::EscConfig {
                 "esc_connect each engine; the ESCs wait in their bootloader"
             } else {
-                "normal boot: check events 160-165 are absent"
+                "normal boot: check events 160-165 are absent after the last `link attached`"
             },
         }))
     }

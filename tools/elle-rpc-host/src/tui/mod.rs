@@ -33,14 +33,10 @@ const ESC_MODE_TRIES: u8 = 5;
 
 pub async fn run() -> Result<()> {
     // Connect to probe and set up RTT
-    let mut link = Some(Link::connect()?);
-    let mut client = link
-        .as_ref()
-        .map(|l| l.client.clone())
-        .expect("just connected");
-
-    // Subscribe to topics
-    let mut log_sub = client.subscribe_multi::<LogTopic>(64).await?;
+    let mut first = Link::connect()?;
+    let mut client = first.client.clone();
+    let mut log_sub = first.events.take().expect("fresh link");
+    let mut link = Some(first);
 
     // Initialize terminal
     enable_raw_mode()?;
@@ -171,15 +167,12 @@ pub async fn run() -> Result<()> {
                                         );
                                         terminal.draw(|f| ui::draw(f, &state))?;
                                         let old = link.take().expect("link held");
-                                        let (new, mode) = match esc::reconnect(old).await {
+                                        let (mut new, mode) = match esc::reconnect(old).await {
                                             Ok(v) => v,
                                             Err(e) => break Err(e.context("reattach after the reboot")),
                                         };
                                         client = new.client.clone();
-                                        log_sub = match client.subscribe_multi::<LogTopic>(64).await {
-                                            Ok(sub) => sub,
-                                            Err(e) => break Err(anyhow::anyhow!("event subscription after the reboot: {e:?}")),
-                                        };
+                                        log_sub = new.events.take().expect("fresh link");
                                         log_sub_closed = false;
                                         link = Some(new);
                                         state.esc_mode = Some(mode);
