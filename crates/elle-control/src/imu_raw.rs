@@ -289,10 +289,11 @@ impl Recorder {
 /// sample with its index. Output starts at the first [`Ctx`]; a gap in the
 /// sample indices stops it until the next one with a [`Mag`] at or before it
 /// from after the gap: the lost records may have held a mag change, which no
-/// context tells (captures from before mag records came with every context
-/// may skip one context for it). From a context on, the angles
-/// equal the firmware's exactly; the filtered rates converge within tens of ms
-/// (their filter history is not recorded).
+/// context tells. Captures from before mag records came with every context wait
+/// for the next mag change, and stay unsynced if none follows (a mag that
+/// stopped or froze). From a context on, the angles equal the firmware's
+/// exactly; the filtered rates converge within tens of ms (their filter
+/// history is not recorded).
 pub struct Replayer {
     pipeline: crate::attitude::AttitudePipeline,
     mag: Option<Vector3<f32>>,
