@@ -1096,6 +1096,12 @@ impl ElleMcp {
         let mut status: Value =
             serde_json::from_str(&self.link_status().await?).map_err(|e| e.to_string())?;
         status["connect_timing"] = timing;
+        if status["armed"] == json!(true) {
+            status["warning"] = json!(
+                "the firmware reports armed, and no armed timer of this server covers it \
+                 (armed over RC, or over RPC on an earlier link): `disarm` stops the engines"
+            );
+        }
         to_text(&status)
     }
 
