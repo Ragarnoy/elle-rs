@@ -123,7 +123,9 @@ which turns without banking).
 In simulation the reference is within 0.03° of truth in turns, 0.12° with 2 m/s² of
 vibration and 0.03°/s of residual gyro bias, and ranks the filters exactly as truth
 does. It needs straight-and-level stretches between manoeuvres; its coverage is
-printed, of the turn time (turn rate > 6°/s) and of all samples.
+printed, of the turn time (turn rate > 6°/s) and of all samples. Turn time goes by turn
+rate over the whole recording, not by the reference's bank as the scores do, so turning
+the aircraft by hand before launch counts too and can only lower the share.
 
 ## Simulated results
 
