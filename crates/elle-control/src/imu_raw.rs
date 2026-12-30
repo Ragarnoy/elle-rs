@@ -210,6 +210,12 @@ impl Recorder {
         emit(Record::Fix(fix));
     }
 
+    /// The attitude was changed from outside the filter: write a context with the
+    /// next sample, so a replay follows it.
+    pub fn force_context(&mut self) {
+        self.last_bias = None;
+    }
+
     /// Record one sample, after it was fused.
     ///
     /// `gyro`/`accel`: the driver's floats for this sample (before bias and

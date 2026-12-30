@@ -63,6 +63,17 @@ fn fly(n: u32) -> (Vec<Attitude>, Vec<Record>) {
 /// every 200 samples as the driver hands them over (before the next sample),
 /// with a changing velocity; the one at 1600 comes from the NMEA fallback.
 fn fly_with(n: u32, mode: AhrsTurnComp, gate_g: Option<f32>) -> (Vec<Attitude>, Vec<Record>) {
+    fly_aligning(n, mode, gate_g, None)
+}
+
+/// As [`fly_with`]; at sample `align` the heading is set to the mag's from outside
+/// the filter, as when a lost mag comes back (rev B).
+fn fly_aligning(
+    n: u32,
+    mode: AhrsTurnComp,
+    gate_g: Option<f32>,
+    align: Option<u32>,
+) -> (Vec<Attitude>, Vec<Record>) {
     let mut p = AttitudePipeline::with_modes(mode, gate_g);
     let mut rec = Recorder::new();
     let mut out = Vec::new();
@@ -83,6 +94,10 @@ fn fly_with(n: u32, mode: AhrsTurnComp, gate_g: Option<f32>) -> (Vec<Attitude>, 
         let mag = (300..2600)
             .contains(&i)
             .then(|| p.mag_to_airframe(Vector3::new(0.2, 0.05, -0.4)));
+        if align == Some(i) {
+            assert!(p.align_heading(&p.mag_to_airframe(Vector3::new(-0.2, 0.3, -0.4))));
+            rec.force_context();
+        }
         let (g, a) = sample(i);
         let before = Before::of(&p);
         out.push(p.fuse(p.debias(v3(g)), v3(a), mag.as_ref()));
@@ -216,6 +231,17 @@ fn replay(records: &[Record], start: u32) -> Vec<(u32, Attitude)> {
 fn replay_from_records_is_bit_identical() {
     let (flown, records) = fly(3000);
     for (index, att) in replay(&records, 0) {
+        assert_eq!(att, flown[index as usize], "sample {index}");
+    }
+}
+
+#[test]
+fn replay_follows_a_heading_set_from_outside() {
+    let (flown, records) = fly_aligning(3000, AhrsTurnComp::Off, None, Some(1800));
+    assert!((flown[1800].yaw - flown[1799].yaw).abs() > 0.1);
+    let replayed = replay(&records, 0);
+    assert_eq!(replayed.len(), 3000);
+    for (index, att) in replayed {
         assert_eq!(att, flown[index as usize], "sample {index}");
     }
 }

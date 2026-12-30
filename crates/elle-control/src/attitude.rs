@@ -344,6 +344,25 @@ impl AttitudePipeline {
         Some(q)
     }
 
+    /// Turn the attitude about the vertical until its heading agrees with `mag`
+    /// (through [`Self::mag_to_airframe`]); pitch and roll stay as they are. For a
+    /// mag that comes back after the heading has drifted: left to converge, the
+    /// heading takes up to a minute and drags pitch and roll along by up to 15°
+    /// (the transient of proposal 0009). Unlike [`Self::seed_from`] it needs no
+    /// stillness. `false`, and nothing changed, for a zero or nearly vertical field.
+    pub fn align_heading(&mut self, mag: &Vector3<f32>) -> bool {
+        let q = self.quat();
+        let Some(m) = (q * mag).try_normalize(1e-6) else {
+            return false;
+        };
+        if libm::hypotf(m.x, m.y) < SEED_MIN_SIN {
+            return false;
+        }
+        let turn = UnitQuaternion::from_axis_angle(&Vector3::z_axis(), -libm::atan2f(m.y, m.x));
+        self.set_quat(turn * q);
+        true
+    }
+
     /// Step the filters with one sample: `gyro` from [`Self::debias`] and the
     /// raw accel, both in the sensor frame; `mag` already in the airframe frame
     /// (9-DOF when given, else 6-DOF). A zero accel or mag vector falls back to

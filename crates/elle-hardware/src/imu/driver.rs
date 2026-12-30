@@ -438,6 +438,17 @@ impl<'a> Imu<'a> {
                 }
             }
 
+            // A mag that came back (disarmed): the heading goes there at once.
+            #[cfg(feature = "board-rev-b")]
+            if let Some(m) = i2c_sensors::MAG_ALIGN.lock(|c| c.take()) {
+                let m = self
+                    .pipeline
+                    .mag_to_airframe(nalgebra::Vector3::new(m[0], m[1], m[2]));
+                self.pipeline.align_heading(&m);
+                #[cfg(feature = "imu-raw-log")]
+                self.raw_recorder.force_context();
+            }
+
             // Latest mag field from the I2C task, into the airframe frame.
             let mag = i2c_sensors::MAG_FIELD.lock(|c| c.get()).map(|m| {
                 self.pipeline

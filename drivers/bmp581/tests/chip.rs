@@ -48,6 +48,8 @@ struct Chip {
     bursts: Vec<(u8, usize)>,
     /// Flips this bit of this byte in the next data burst.
     flip: Option<(usize, u8)>,
+    /// Added to the pressure at each conversion.
+    step: i32,
 }
 
 impl Chip {
@@ -68,6 +70,7 @@ impl Chip {
             writes: vec![],
             bursts: vec![],
             flip: None,
+            step: 0,
         };
         c.reset();
         c
@@ -104,6 +107,7 @@ impl Chip {
     fn advance(&mut self, us: u64) {
         self.now_us += us;
         while let Some(at) = self.next.filter(|at| *at <= self.now_us && !self.stopped) {
+            self.input.2 += self.step;
             let (t, raw, filtered) = self.input;
             let p = if self.reg(0x30) & 1 << 5 != 0 {
                 filtered
@@ -316,17 +320,27 @@ fn a_conversion_is_returned_once() {
     assert!(block_on(d.read()).unwrap().is_some());
 }
 
-/// At any phase between reads and conversions, 20 reads a second all find one.
+/// At any phase between reads and conversions, 20 reads a second find a new one,
+/// except the few where it ends between the two reads of the data; never twice in
+/// a row. The pressure changes with every conversion.
 #[test]
-fn no_read_comes_up_empty_at_the_firmware_rate() {
+fn few_reads_come_up_empty_at_the_firmware_rate() {
+    let (mut reads, mut empty) = (0, 0);
     for phase in (0..20_000).step_by(37) {
         let c = chip();
+        c.borrow_mut().step = 64;
         let mut d = init(&c).unwrap();
         c.borrow_mut().advance(phase);
+        let mut last_empty = false;
         for _ in 0..4 {
-            assert!(read(&mut d, &c).unwrap().is_some(), "{phase}");
+            let none = read(&mut d, &c).unwrap().is_none();
+            assert!(!(none && last_empty), "{phase}");
+            last_empty = none;
+            reads += 1;
+            empty += u32::from(none);
         }
     }
+    assert!((1..reads / 50).contains(&empty), "{empty} of {reads}");
     assert!(RATE_HZ * 9 / 10 >= 2 * 20);
 }
 

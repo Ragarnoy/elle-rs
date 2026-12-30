@@ -530,6 +530,6 @@ when built with `defmt-logging`.
 | 185 | Barometer lost: an I2C error, it reset itself, or it stopped converting. Tried again every 2 s (rev B) |
 | 186 | The barometer works again, or for the first time (rev B) |
 | 187 | Mag lost: an I2C error or a frozen reading. The attitude goes on without it and the heading drifts. Tried again every 2 s, only while disarmed (rev B) |
-| 188 | The mag works again, or for the first time. Give the heading up to a minute to settle before arming (rev B) |
+| 188 | The mag works again, or for the first time. The heading is set to it at once, so expect it to jump (rev B) |
 
 Codes 32, 60 and 82 are retired and never sent.

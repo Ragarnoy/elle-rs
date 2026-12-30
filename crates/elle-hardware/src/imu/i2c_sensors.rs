@@ -44,6 +44,16 @@ use super::{
 pub static MAG_FIELD: BlockingMutex<CriticalSectionRawMutex, Cell<Option<[f32; 3]>>> =
     BlockingMutex::new(Cell::new(None));
 
+/// Rev B: the despiked field of a mag that has just come back, once. The IMU task
+/// turns the heading to it; see `AttitudePipeline::align_heading`.
+#[cfg(feature = "board-rev-b")]
+pub static MAG_ALIGN: BlockingMutex<CriticalSectionRawMutex, Cell<Option<[f32; 3]>>> =
+    BlockingMutex::new(Cell::new(None));
+
+/// Readings of a mag that came back before it is used: enough for the spike filter.
+#[cfg(feature = "board-rev-b")]
+const MAG_RETURN_READINGS: u8 = 3;
+
 const _: () = core::assert!(
     elle_config::MAG_COUNTS_PER_GAUSS == mmc5616wa::registers::COUNTS_PER_GAUSS,
     "elle_config::MAG_COUNTS_PER_GAUSS out of step with the driver"
@@ -55,6 +65,11 @@ const SPIKE_EVENT_INTERVAL: Duration = Duration::from_secs(10);
 /// Longest a single register read or write may take. A 9-byte read is ~0.3 ms
 /// at 400 kHz; anything near this bound means the bus is stuck.
 const I2C_OP_TIMEOUT: Duration = Duration::from_millis(20);
+
+/// The BMP581's read is three transfers. With one limit for all, a pause of Core 1
+/// (a flash erase) longer than `I2C_OP_TIMEOUT` would look like a stuck bus.
+#[cfg(feature = "board-rev-b")]
+const BARO_READ_TIMEOUT: Duration = Duration::from_millis(60);
 
 /// Baro read period (the loop period) and mag read period, from the intervals
 /// the IMU used to count in its 1 kHz ticks.
@@ -89,10 +104,18 @@ pub async fn run(i2c: I2c<'static, Async>) -> ! {
     let bus: &'static Bus = BUS.init(Mutex::new(i2c));
 
     let mut mag = Mmc5616waAsync::new_default(I2cDevice::new(bus));
+    // Failed its self-test: not used, and not tried again, for this boot.
+    #[cfg(feature = "board-rev-b")]
+    let mut mag_broken = false;
+    // Readings left before a mag that came back is used.
+    #[cfg(feature = "board-rev-b")]
+    let mut mag_returning: u8 = 0;
     let mut mag_ok = init_mag(
         &mut mag,
         #[cfg(feature = "board-rev-b")]
         true,
+        #[cfg(feature = "board-rev-b")]
+        &mut mag_broken,
     )
     .await;
     let mut baro = init_baro(
@@ -116,7 +139,7 @@ pub async fn run(i2c: I2c<'static, Async>) -> ! {
     #[cfg(feature = "board-rev-b")]
     {
         let now = Instant::now().as_millis();
-        if !mag_ok {
+        if !mag_ok && !mag_broken {
             mag_retry.lost(now);
         }
         if baro.is_none() {
@@ -125,6 +148,9 @@ pub async fn run(i2c: I2c<'static, Async>) -> ! {
     }
     #[cfg(feature = "board-rev-b")]
     let mut last_pass = Instant::now();
+
+    #[cfg(feature = "board-rev-b")]
+    let armed = || super::ARMED.load(core::sync::atomic::Ordering::Relaxed);
 
     let mut ticker = Ticker::every(Duration::from_micros(BARO_PERIOD_US));
     loop {
@@ -144,20 +170,17 @@ pub async fn run(i2c: I2c<'static, Async>) -> ! {
         // would jump under heading hold), the barometer at any time.
         #[cfg(feature = "board-rev-b")]
         {
-            let armed = || super::ARMED.load(core::sync::atomic::Ordering::Relaxed);
             let now = Instant::now().as_millis();
             if mag_retry.due(now, !armed()) {
-                if init_mag(&mut mag, false).await && !armed() {
+                if init_mag(&mut mag, false, &mut mag_broken).await {
                     mag_ok = true;
+                    mag_returning = MAG_RETURN_READINGS;
                     mag_retry.back();
                     despike = Despike::new();
                     health = MagHealth::new();
                     since_mag_us = MAG_PERIOD_US;
-                    crate::elle_event!(
-                        info,
-                        crate::event::EVT_MAG_BACK,
-                        "MMC5616WA: started again, heading settles at up to 2 deg/s"
-                    );
+                } else if mag_broken {
+                    mag_retry.back();
                 } else {
                     mag_retry.lost(Instant::now().as_millis());
                 }
@@ -181,6 +204,12 @@ pub async fn run(i2c: I2c<'static, Async>) -> ! {
                 "Core1: Mag cal offsets applied: ({}, {}, {})",
                 ox as i32, oy as i32, oz as i32
             );
+        }
+        #[cfg(feature = "board-rev-b")]
+        if !mag_ok && MAG_CAL_START_SIGNAL.try_take().is_some() {
+            // Would otherwise start by itself when the mag comes back.
+            warn!("Core1: Mag cal refused: no mag");
+            MAG_CAL_RESULT_SIGNAL.signal(None);
         }
         if MAG_CAL_START_SIGNAL.try_take().is_some() {
             mag_cal = Some(Calibration::new());
@@ -261,6 +290,28 @@ pub async fn run(i2c: I2c<'static, Async>) -> ! {
                     } else {
                         Some(corrected(&raw))
                     };
+                    // One that came back: a few readings first, and not if the
+                    // aircraft has been armed meanwhile.
+                    #[cfg(feature = "board-rev-b")]
+                    let fused = if mag_returning == 0 {
+                        fused
+                    } else if armed() {
+                        failed = Some("MMC5616WA");
+                        None
+                    } else {
+                        mag_returning -= 1;
+                        if mag_returning == 0 {
+                            MAG_ALIGN.lock(|c| c.set(Some(field)));
+                            crate::elle_event!(
+                                info,
+                                crate::event::EVT_MAG_BACK,
+                                "MMC5616WA: started again, heading set to it"
+                            );
+                            fused
+                        } else {
+                            None
+                        }
+                    };
                     MAG_FIELD.lock(|c| c.set(fused));
                     // Answers, but no longer measures: it has reset itself.
                     #[cfg(feature = "board-rev-b")]
@@ -291,11 +342,15 @@ pub async fn run(i2c: I2c<'static, Async>) -> ! {
                 warn!("Core1: Mag cal FAILED: mag lost");
                 MAG_CAL_RESULT_SIGNAL.signal(None);
             }
-            crate::elle_event!(
-                error,
-                crate::event::EVT_MAG_LOST,
-                "MMC5616WA: lost, AHRS on 6-DOF; tried again once disarmed"
-            );
+            // Not when it never quite came back: 187 was sent then.
+            if mag_returning == 0 {
+                crate::elle_event!(
+                    error,
+                    crate::event::EVT_MAG_LOST,
+                    "MMC5616WA: lost, AHRS on 6-DOF; tried again once disarmed"
+                );
+            }
+            mag_returning = 0;
         }
 
         if failed.is_none()
@@ -305,32 +360,15 @@ pub async fn run(i2c: I2c<'static, Async>) -> ! {
             #[cfg(not(feature = "board-rev-b"))]
             let read = with_timeout(I2C_OP_TIMEOUT, b.measure()).await;
             #[cfg(feature = "board-rev-b")]
-            let read = with_timeout(I2C_OP_TIMEOUT, b.read()).await;
+            let read = with_timeout(BARO_READ_TIMEOUT, b.read()).await;
             crate::timing::CORE1_LOAD.record_baro(started.elapsed().as_micros() as u32);
             match read {
                 #[cfg(feature = "board-rev-b")]
                 Ok(Ok(None)) => {}
                 #[cfg(not(feature = "board-rev-b"))]
-                Ok(Ok(m)) => {
-                    use uom::si::length::meter;
-                    use uom::si::pressure::hectopascal;
-                    use uom::si::thermodynamic_temperature::degree_celsius;
-                    publish_baro(
-                        m.pressure.get::<hectopascal>(),
-                        m.temperature.get::<degree_celsius>(),
-                        m.altitude.get::<meter>(),
-                        &mut prev_baro,
-                        &mut vario_filtered,
-                    );
-                }
+                Ok(Ok(s)) => publish_baro(&s, &mut prev_baro, &mut vario_filtered),
                 #[cfg(feature = "board-rev-b")]
-                Ok(Ok(Some(s))) => publish_baro(
-                    s.pressure_pa / 100.0,
-                    s.temperature_c,
-                    s.altitude_m(),
-                    &mut prev_baro,
-                    &mut vario_filtered,
-                ),
+                Ok(Ok(Some(s))) => publish_baro(&s, &mut prev_baro, &mut vario_filtered),
                 #[cfg(not(feature = "board-rev-b"))]
                 Ok(Err(e)) => {
                     warn!("BMP390: measure error: {}", Debug2Format(&e));
@@ -421,11 +459,12 @@ enum MagInit {
 
 /// Reset, identify, self-test and start the magnetometer in continuous mode.
 ///
-/// `report` false (rev B, trying a lost one again): no event for a failure, which
-/// would repeat every two seconds.
+/// Rev B: `report` false (trying a lost one again) sends no event for a failure, which
+/// would repeat every two seconds; `broken` is set when the self-test fails.
 async fn init_mag(
     mag: &mut Mmc5616waAsync<Dev>,
     #[cfg(feature = "board-rev-b")] report: bool,
+    #[cfg(feature = "board-rev-b")] broken: &mut bool,
 ) -> bool {
     let mut delay = embassy_time::Delay;
     let step = async {
@@ -484,9 +523,11 @@ async fn init_mag(
             );
             true
         }
-        #[cfg(feature = "board-rev-b")]
-        _ if !report => false,
         Ok(Ok(MagInit::SelfTestFailed(st))) => {
+            #[cfg(feature = "board-rev-b")]
+            {
+                *broken = true;
+            }
             crate::elle_event!(
                 error,
                 crate::event::EVT_MAG_SELFTEST_FAILED,
@@ -496,6 +537,8 @@ async fn init_mag(
             );
             false
         }
+        #[cfg(feature = "board-rev-b")]
+        _ if !report => false,
         Ok(Err((what, e))) => {
             crate::elle_event!(
                 warn,
@@ -517,15 +560,41 @@ async fn init_mag(
     }
 }
 
+#[cfg(not(feature = "board-rev-b"))]
+type BaroSample = bmp390::Measurement;
+#[cfg(feature = "board-rev-b")]
+type BaroSample = bmp581::Sample;
+
+#[inline(always)]
+fn altitude_m(s: &BaroSample) -> f32 {
+    #[cfg(not(feature = "board-rev-b"))]
+    return s.altitude.get::<uom::si::length::meter>();
+    #[cfg(feature = "board-rev-b")]
+    s.altitude_m()
+}
+
+#[inline(always)]
+fn pressure_hpa(s: &BaroSample) -> f32 {
+    #[cfg(not(feature = "board-rev-b"))]
+    return s.pressure.get::<uom::si::pressure::hectopascal>();
+    #[cfg(feature = "board-rev-b")]
+    return s.pressure_pa / 100.0;
+}
+
+#[inline(always)]
+fn temperature_c(s: &BaroSample) -> f32 {
+    #[cfg(not(feature = "board-rev-b"))]
+    return s
+        .temperature
+        .get::<uom::si::thermodynamic_temperature::degree_celsius>();
+    #[cfg(feature = "board-rev-b")]
+    s.temperature_c
+}
+
 /// Publish a barometer reading with its climb rate.
 #[inline(always)]
-fn publish_baro(
-    pressure_hpa: f32,
-    temperature_c: f32,
-    alt: f32,
-    prev_baro: &mut Option<(f32, Instant)>,
-    vario_filtered: &mut f32,
-) {
+fn publish_baro(s: &BaroSample, prev_baro: &mut Option<(f32, Instant)>, vario_filtered: &mut f32) {
+    let alt = altitude_m(s);
     let now = Instant::now();
     // Vario from altitude differentiation + EMA (alpha 0.3, ~150 ms at 20 Hz)
     let raw_vario = match *prev_baro {
@@ -542,8 +611,8 @@ fn publish_baro(
     *vario_filtered = *vario_filtered * 0.7 + raw_vario * 0.3;
     *prev_baro = Some((alt, now));
     BARO.publish(BaroReading {
-        pressure_hpa,
-        temperature_c,
+        pressure_hpa: pressure_hpa(s),
+        temperature_c: temperature_c(s),
         altitude_m: alt,
         vario_ms: *vario_filtered,
         sample_us: now.as_micros(),

@@ -196,9 +196,12 @@ barometer off until the next boot (event 48); that stays. On rev B each drops ou
   and heading hold would turn the aircraft along when it came back. The attitude goes on without a mag.
 - One failed read is enough to lose the mag for the rest of a flight. The logs will show how often that happens; if it
   does, allow a few failures in a row, too short for the heading to drift.
-- After it comes back on the ground, the heading settles at up to 2°/s: 90° takes most of a minute. Arming doesn't wait
-  for that.
-- A sensor missing at boot is treated the same way, so a module plugged in late is found.
+- When it comes back, the heading is set to it at once (`align_heading`), after three readings to pass over a
+  spike. Left to settle, a 90° error would take half a minute and pull pitch and roll off by up to 15° meanwhile.
+  If the aircraft is armed before the third reading, the mag stays off.
+- A sensor missing at boot is treated the same way, so a module plugged in late is found. A mag that
+  *fails its self-test* (event 49) stays off for the boot, as on rev A.
+- The boot itself still settles slowly, as on rev A (proposal [0009](0009-attitude-boot-seed.md)).
 - A start attempt holds up the other sensor for up to 0.2 s. The attitude runs on.
 - embassy-rp leaves flags behind after a refused or cancelled transfer that break the next one, which
   would have taken the other sensor down too. `imu/clean_i2c.rs` clears them.

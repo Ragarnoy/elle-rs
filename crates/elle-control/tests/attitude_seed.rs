@@ -166,3 +166,57 @@ fn near_vertical_field_is_refused() {
     assert!(b.sin() > SEED_MIN_SIN);
     assert!(seed(&up, &(Vector3::new(b.sin(), 0.0, -b.cos()) * 0.4)).is_some());
 }
+
+/// A mag that comes back after the heading has drifted: turned to it, the attitude
+/// stays right; left to converge, pitch and roll are dragged off.
+#[test]
+fn a_returning_mag_moves_the_heading_alone() {
+    for heading in [0.0f32, 100.0, -170.0] {
+        for (pitch, roll) in [(0.0f32, 0.0f32), (25.0, 0.0), (-10.0, 40.0)] {
+            for dip in [-60.0f32, 63.0] {
+                for drift in [-175.0f32, -90.0, 3.0, 45.0, 135.0] {
+                    let (accel, mag) = still_sample(pitch, roll, heading, dip);
+                    let (a, m) = still_sample(pitch, roll, heading + drift, dip);
+                    let drifted = seed(&a, &m).unwrap();
+                    let worst = |align: bool| {
+                        let mut pl = AttitudePipeline::with_board(UnitQuaternion::identity());
+                        pl.set_quat(drifted);
+                        if align {
+                            assert!(pl.align_heading(&mag));
+                            let (p, r, y) = angles(&pl.quat());
+                            assert!((p.to_degrees() - pitch).abs() < 0.02);
+                            assert!((r.to_degrees() - roll).abs() < 0.02);
+                            assert!(wrap_deg(y.to_degrees() - heading).abs() < 0.05);
+                        }
+                        (0..5_000).fold(0f32, |w, _| {
+                            let a = pl.fuse(Vector3::zeros(), accel, Some(&mag));
+                            w.max((a.pitch.to_degrees() - pitch).hypot(a.roll.to_degrees() - roll))
+                        })
+                    };
+                    assert!(worst(true) < 0.1, "{heading} {pitch}/{roll} {dip} {drift}");
+                    if drift == -90.0 {
+                        assert!(worst(false) > 5.0, "nothing to fix at {pitch}/{roll} {dip}");
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_field_without_a_heading_changes_nothing() {
+    let mut pl = AttitudePipeline::with_board(UnitQuaternion::identity());
+    let q = seed(
+        &still_sample(5.0, 3.0, 70.0, 0.0).0,
+        &still_sample(5.0, 3.0, 70.0, 0.0).1,
+    )
+    .unwrap();
+    pl.set_quat(q);
+    for m in [
+        Vector3::zeros(),
+        q.inverse() * Vector3::new(0.02, 0.0, -0.5),
+    ] {
+        assert!(!pl.align_heading(&m));
+        assert_eq!(pl.quat(), q);
+    }
+}
