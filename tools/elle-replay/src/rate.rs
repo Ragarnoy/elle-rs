@@ -62,9 +62,10 @@ impl SampleRate {
 /// own oscillator, the times on the MCU's crystal.
 pub const TOLERANCE: f64 = 0.02;
 
-/// Batches between the two ends of one slope: 1000 samples, so a wake-up a few
-/// ms late moves it by a few 0.1 %.
-const SPAN_BATCHES: usize = 100;
+/// Most batches between the two ends of one slope (200 samples). A time jump
+/// bends every slope across it, so a short span keeps those few; the median over
+/// a whole log takes out late wake-ups.
+const SPAN_BATCHES: usize = 20;
 
 /// A log's sample rate: the nominal one, and the period measured, µs.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -76,13 +77,14 @@ pub struct Detected {
 /// The sample period, µs, from `(index, read time)` of each batch's first
 /// sample, in file order; `None` without two usable batches.
 ///
-/// The median slope over pairs ~1000 samples apart. Lost batches do not matter:
+/// The median slope over pairs up to [`SPAN_BATCHES`] apart, an eighth of a
+/// short log. Lost batches do not matter:
 /// the index counts the samples lost with them. What bends single slopes (a
 /// batch read late out of a FIFO backlog, samples lost in the IMU's own FIFO,
 /// which no index counts) is outvoted as long as it touches under half of them.
 #[must_use]
 pub fn measure(batches: &[(u32, u64)]) -> Option<f64> {
-    let span = (batches.len() / 2).clamp(1, SPAN_BATCHES);
+    let span = (batches.len() / 8).clamp(1, SPAN_BATCHES);
     let mut slopes: Vec<f64> = batches
         .iter()
         .zip(batches.iter().skip(span))

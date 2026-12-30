@@ -142,7 +142,7 @@ documents before the first bench run:**
   many words differ. Function by function (eagle flight and RPC+RC, dart flight) one changed: the
   flash manager task, 2–6 bytes shorter, whose legacy-log functions now take their range from the
   flash map. No control, arming, IMU or output function changed. For the IMU driver (0eb9eef
-  against 83c5303) all six images are **byte-identical**.
+  against 4381625) all six images are **byte-identical**.
 - **Bench, before arming is unlocked**, per airframe: settings survive a power cycle and stay in
   0x1F0000–0x1FFFFF; IMU rate within 3 %; all four tilts and a yaw turn with the right signs;
   barometer against a known height step; J10 and J7 shorted and unplugged while running; ESC and

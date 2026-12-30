@@ -300,6 +300,7 @@ fn a_simulation_never_replaces_a_flight_log() {
 fn an_800_hz_flight_replays_exactly_and_the_same_physics_hold() {
     use elle_control::attitude::AhrsTurnComp;
     use elle_replay::rate::SampleRate;
+    use elle_replay::variants::{Spec, Turn, default_specs};
     let profile = [
         Segment::Straight { secs: 5.0 },
         Segment::Turn {
@@ -325,6 +326,26 @@ fn an_800_hz_flight_replays_exactly_and_the_same_physics_hold() {
         let log = ULog::parse(&f.ulog).unwrap();
         let rep = elle_replay::replay(&log).unwrap();
         assert_eq!(rep.rate, SampleRate::Hz800);
+        assert!(
+            rep.samples
+                .windows(2)
+                .all(|w| (1249..=1251).contains(&(w[1].t_us - w[0].t_us))),
+            "sample times are not 1.25 ms apart"
+        );
+        // The firmware's own mode as a variant is the exact replay, so its
+        // compensation and gate run at the log's rate too.
+        let spec = Spec {
+            turn: match mode {
+                AhrsTurnComp::Off => Turn::Off,
+                AhrsTurnComp::Centripetal => Turn::Centripetal,
+                AhrsTurnComp::GnssAccel => Turn::Earth,
+            },
+            gate_g,
+            smooth: elle_config::AHRS_ACCEL_GATE_SMOOTH,
+            ..default_specs().swap_remove(0)
+        };
+        let cmp = elle_replay::compare(&elle_replay::replay_with(&log, &[spec]).unwrap());
+        assert_eq!(cmp[0].max_deg, [0.0; 3], "{mode:?} {gate_g:?}");
         let fa = elle_replay::faithfulness(&log, &rep);
         assert!(fa.ok(), "{mode:?}: replay not exact: {fa:?}");
         // The attitude goes into the log every 5 ms at either rate.

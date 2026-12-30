@@ -54,7 +54,7 @@ numpy dict per message — and keep the ad-hoc script in the scratchpad.
 **Raw IMU logs** (`imu-raw-log` builds, `imu_raw` present in `list`): replay the
 attitude pipeline on the host with the Rust tool, which first checks the replay
 reproduces the logged attitude exactly (exit code 1 if not), then writes every
-sample at 1 kHz for plotting:
+sample (1000 a second on rev A, 800 on rev B) for plotting:
 
 ```sh
 cargo run -q -p elle-replay --target x86_64-unknown-linux-gnu -- logs/LOG_NNNN.ulg --csv /tmp/replay.csv

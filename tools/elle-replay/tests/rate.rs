@@ -84,6 +84,22 @@ fn what_a_flight_does_to_the_times_does_not_change_the_rate() {
     }
 }
 
+/// One IMU FIFO overflow anywhere: time passes that the index doesn't count.
+#[test]
+fn one_overflow_does_not_spoil_a_short_log() {
+    for r in SampleRate::ALL {
+        for n in [20, 50, 100, 200, 300] {
+            for from in 1..n as usize {
+                let mut b = batches(n, r.period_us() as f64);
+                for x in &mut b[from..] {
+                    x.1 += 100_000;
+                }
+                assert_eq!(rate(&b), Some(r), "{n} batches, jump at {from}");
+            }
+        }
+    }
+}
+
 #[test]
 fn a_short_log_needs_two_batches() {
     assert_eq!(measure(&[]), None);
