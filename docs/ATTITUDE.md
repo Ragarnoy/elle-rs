@@ -139,7 +139,7 @@ flies turns both ways at 15°, 30° and 45°, a pull-up and two circles each way
 | **madgwick-ce** (`GnssAccel`) | 2.0 (2.5) | **2.0** (2.5) | 1.6 (1.2) | **1.6** (1.2) |
 | vqf, no compensation | 14.2 (20.7) | 14.2 (20.7) | 19.3 (18.1) | 19.3 (18.1) |
 | vqf-cc | 0.1 (0.1) | 3.5 (4.6) | 0.1 (0.1) | 4.9 (6.3) |
-| vqf-ce | 2.6 (1.7) | 2.6 (1.7) | 4.0 (3.0) | 4.0 (3.0) |
+| vqf-ce | 2.6 (1.3) | 2.6 (1.3) | 3.7 (2.1) | 3.7 (2.1) |
 
 The vehicle ground test (7.2), simulated at 7 m/s round 25°/s curves: firmware > 5° RMS
 off level, `-cc` < 1°, `-ce` < 3° (`tests/sim.rs`).
