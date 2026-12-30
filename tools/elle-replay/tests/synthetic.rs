@@ -58,6 +58,8 @@ struct Opts {
     backlog: std::ops::Range<u32>,
     /// What the MCU's clock sees between two samples, if not the nominal period.
     clock_period_us: Option<u64>,
+    /// The heading is set to the mag's at this sample, as when a lost mag comes back.
+    align: Option<u32>,
 }
 
 impl Default for Opts {
@@ -69,6 +71,7 @@ impl Default for Opts {
             lost: |r| matches!(r, Record::Batch(b) if GAP.contains(&b.first_index)),
             backlog: 0..0,
             clock_period_us: None,
+            align: None,
         }
     }
 }
@@ -115,6 +118,10 @@ fn fly_at(period_us: u64, opts: &Opts) -> Flown {
             p.mount = UnitQuaternion::from_euler_angles(0.02, -0.01, 0.0);
         }
         let mag = (opts.mag)(i).map(|m| p.mag_to_airframe(m));
+        if opts.align == Some(i) {
+            assert!(p.align_heading(&mag.unwrap()));
+            rec.force_context();
+        }
         let (g, a) = imu(i);
         let before = Before::of(&p);
         let att = p.fuse(
@@ -276,6 +283,37 @@ fn firmware_filter_as_a_variant_equals_the_exact_replay() {
     for c in &cmp {
         assert_eq!(c.samples, replay.coverage.synced, "{c:?}");
         assert!(c.max_deg.iter().all(|d| d.is_finite()), "{c:?}");
+    }
+}
+
+/// Anywhere in a batch of 10: the replay stays exact, and the variants follow.
+#[test]
+fn a_heading_set_by_the_firmware_is_followed() {
+    for align in [4500, 4503, 4509] {
+        let flown = fly_with(&Opts {
+            mag: |i| {
+                (!(2500..4500).contains(&i)).then(|| {
+                    if i < 2500 {
+                        Vector3::new(0.2, 0.05, -0.4)
+                    } else {
+                        Vector3::new(-0.2, 0.05, -0.4)
+                    }
+                })
+            },
+            align: Some(align),
+            ..Opts::default()
+        });
+        let log = ULog::parse(&flown.ulog).unwrap();
+        let replay =
+            elle_replay::replay_with(&log, &elle_replay::variants::default_specs()).unwrap();
+        let yaw = |i: u32| {
+            let s = replay.samples.iter().find(|s| s.index == i).unwrap();
+            s.att.unwrap().yaw
+        };
+        assert!((yaw(align) - yaw(align - 1)).abs() > 0.1, "{align}");
+        let cmp = elle_replay::compare(&replay);
+        let fw = cmp.iter().find(|c| c.name == "madgwick").unwrap();
+        assert_eq!(fw.max_deg, [0.0; 3], "{align}: {fw:?}");
     }
 }
 

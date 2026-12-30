@@ -491,7 +491,7 @@ when built with `defmt-logging`.
 | 45 | IMU catch-up: more than one sample drained per wake-up |
 | 46 / 47 | Gyro bias measured / failed |
 | 48 | I2C bus failed: mag and baro both taken offline (rev A; rev B: 185, 187) |
-| 49 | Mag self-test failed at boot: the mag is not used (AHRS 6-DOF) |
+| 49 | Mag self-test failed, at boot or (rev B) when a lost mag was started again: the mag is not used until the next boot (AHRS 6-DOF) |
 | 50 / 51 | First CRSF frame / CRSF UART error |
 | 61 / 62 | ULog flash erase failed / flash write timeout |
 | 63 | Flash write refused while armed |
@@ -529,7 +529,7 @@ when built with `defmt-logging`.
 | 184 | The IMU marked samples invalid. They are left out; without any gyro, the rate from before stands in for up to 50 ms, then the attitude stops (event 42). At most one a second, not during boot; the IMU error counter counts them all (rev B) |
 | 185 | Barometer lost: an I2C error, it reset itself, or it stopped converting. Tried again every 2 s (rev B) |
 | 186 | The barometer works again, or for the first time (rev B) |
-| 187 | Mag lost: an I2C error or a frozen reading. The attitude goes on without it and the heading drifts. Tried again every 2 s, only while disarmed (rev B) |
+| 187 | Mag lost: an I2C error or a frozen reading. The attitude goes on without it and the heading drifts. Tried again every 2 s, only while disarmed, unless its self-test fails (49) (rev B) |
 | 188 | The mag works again, or for the first time. The heading is set to it at once, so expect it to jump (rev B) |
 
 Codes 32, 60 and 82 are retired and never sent.

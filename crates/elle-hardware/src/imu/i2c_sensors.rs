@@ -299,7 +299,11 @@ pub async fn run(i2c: I2c<'static, Async>) -> ! {
                         failed = Some("MMC5616WA");
                         None
                     } else {
-                        mag_returning -= 1;
+                        // With the gate enforced, `fused` is `None` until it has judged
+                        // the field: wait for that too.
+                        if mag_returning > 1 || fused.is_some() {
+                            mag_returning -= 1;
+                        }
                         if mag_returning == 0 {
                             MAG_ALIGN.lock(|c| c.set(Some(field)));
                             crate::elle_event!(

@@ -353,6 +353,12 @@ impl Replayer {
         self.synced
     }
 
+    /// The replayed AHRS state after the last sample.
+    #[must_use]
+    pub fn quat(&self) -> UnitQuaternion<f32> {
+        self.pipeline.quat()
+    }
+
     /// A context: the pipeline state entering sample `c.index`, and the modes
     /// the recording build ran (which may differ from this build's).
     pub fn ctx(&mut self, c: &Ctx) {

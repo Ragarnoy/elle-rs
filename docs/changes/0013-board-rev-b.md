@@ -201,6 +201,9 @@ barometer off until the next boot (event 48); that stays. On rev B each drops ou
   If the aircraft is armed before the third reading, the mag stays off.
 - A sensor missing at boot is treated the same way, so a module plugged in late is found. A mag that
   *fails its self-test* (event 49) stays off for the boot, as on rev A.
+- **To fix before rev B may arm:** heading hold is not tied to arming (audit F18, both boards). It can keep a target
+  through a failsafe and the next arming; one captured on a drifted heading is wrong once the mag is back, and
+  the aircraft would bank to it. Until then the rule in OPERATIONS.md holds: don't use heading hold.
 - The boot itself still settles slowly, as on rev A (proposal [0009](0009-attitude-boot-seed.md)).
 - A start attempt holds up the other sensor for up to 0.2 s. The attitude runs on.
 - embassy-rp leaves flags behind after a refused or cancelled transfer that break the next one, which

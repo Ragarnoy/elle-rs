@@ -340,11 +340,15 @@ pub fn replay_at(log: &ULog, specs: &[variants::Spec], rate: SampleRate) -> Resu
     let mut mag_new = false;
     let mut seed: Option<UnitQuaternion<f32>> = None;
     let mut was_synced = false;
+    let mut moved = false;
     // A what-if synced before the first mag reading: reseat it at that reading.
     let mut reseat_pending = false;
     for (index, _, e) in ev {
         match e {
             Event::Ctx(c) => {
+                // In step, the replay is already where the context says, unless the
+                // firmware set the attitude itself (a mag that came back, rev B).
+                moved |= was_synced && rp.quat() != quat(c.quat);
                 rp.ctx(&c);
                 bias = Vector3::from(c.gyro_bias);
                 mount = quat(c.mount);
@@ -384,9 +388,10 @@ pub fn replay_at(log: &ULog, specs: &[variants::Spec], rate: SampleRate) -> Resu
 
                 let synced = att.is_some();
                 if synced
-                    && !was_synced
+                    && (!was_synced || moved)
                     && let Some(q) = seed
                 {
+                    moved = false;
                     reseat_pending = false;
                     for r in &mut runs {
                         let deg = r.spec.mag_axes_deg;
