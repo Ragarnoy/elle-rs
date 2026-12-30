@@ -122,9 +122,10 @@ pub struct Imu<'a> {
 
 /// Take half a second of samples the way `run()` does, and judge their rate
 /// (`elle_control::imu_rate`). The error is the rate measured, Hz; 0 if INT1
-/// stayed low or the reads failed.
+/// stayed low or the reads failed. `Ok(false)`: the rate is right but every
+/// accelerometer sample was marked invalid.
 #[cfg(feature = "board-rev-b")]
-async fn measure_rate(icm: &mut Icm<'_>, int1: &mut Input<'_>) -> Result<(), u32> {
+async fn measure_rate(icm: &mut Icm<'_>, int1: &mut Input<'_>) -> Result<bool, u32> {
     const PERIODS: u32 = icm45686::RATE_HZ / 2;
     const TIMEOUT: Duration = Duration::from_secs(2);
 
@@ -132,12 +133,16 @@ async fn measure_rate(icm: &mut Icm<'_>, int1: &mut Input<'_>) -> Result<(), u32
         icm.reset_fifo().map_err(|_| 0u32)?;
         let mut first: Option<Instant> = None;
         let mut samples: u32 = 0;
+        let mut accel_ok = false;
         loop {
             int1.wait_for_high().await;
             let woke_at = Instant::now();
             loop {
                 let more = match icm.read_sample() {
-                    Ok(Some((_, more))) => more,
+                    Ok(Some((sample, more))) => {
+                        accel_ok |= sample.accel.is_some();
+                        more
+                    }
                     Ok(None) => break,
                     // The gyro may still be starting.
                     Err(icm45686::Error::GyroInvalid) if first.is_none() => break,
@@ -159,7 +164,8 @@ async fn measure_rate(icm: &mut Icm<'_>, int1: &mut Input<'_>) -> Result<(), u32
             };
             if samples >= PERIODS {
                 let elapsed = (woke_at - first).as_micros();
-                return elle_control::imu_rate::check(samples, elapsed, icm45686::RATE_HZ);
+                return elle_control::imu_rate::check(samples, elapsed, icm45686::RATE_HZ)
+                    .map(|()| accel_ok);
             }
         }
     };
@@ -238,7 +244,15 @@ impl<'a> Imu<'a> {
             return Err(ImuError::InitializationFailed.into());
         }
         match measure_rate(&mut icm, &mut self.int1).await {
-            Ok(()) => info!("ICM-45686: initialized, sampling at 800 Hz"),
+            Ok(true) => info!("ICM-45686: initialized, sampling at 800 Hz"),
+            Ok(false) => {
+                crate::elle_event!(
+                    error,
+                    crate::event::EVT_IMU_INIT_FAILED,
+                    "ICM-45686: no valid accelerometer sample"
+                );
+                return Err(ImuError::InitializationFailed.into());
+            }
             Err(hz) => {
                 crate::elle_event!(
                     error,
@@ -364,6 +378,10 @@ impl<'a> Imu<'a> {
         let mut consecutive_errors: u32 = 0;
         // FIFO overflows and read errors since boot (`ImuStatus::error_count`).
         let mut error_count: u32 = 0;
+        // Rev B's chip marks samples invalid: the gyro has been so for longer than
+        // its last rate may stand in, and accel samples missing in a row.
+        #[cfg(feature = "board-rev-b")]
+        let (mut gyro_lost, mut accel_missing) = (false, 0u32);
         #[cfg(not(feature = "tap-cal-lock"))]
         let mut tap_counter: u32 = 0;
         let mut last_catchup_event: Option<Instant> = None;
@@ -431,6 +449,22 @@ impl<'a> Imu<'a> {
                     Ok(Some((sample, more))) => {
                         consecutive_errors = 0;
                         drained += 1;
+                        #[cfg(feature = "board-rev-b")]
+                        {
+                            gyro_lost = false;
+                            accel_missing = match sample.accel {
+                                Some(_) => 0,
+                                None => accel_missing.saturating_add(1),
+                            };
+                            if accel_missing == icm45686::RATE_HZ {
+                                error_count = error_count.saturating_add(1);
+                                crate::elle_event!(
+                                    warn,
+                                    crate::event::EVT_IMU_READ_ERRORS,
+                                    "ICM-45686: no valid accel for 1 s, attitude from the gyro alone"
+                                );
+                            }
+                        }
                         if let Some(est) = self.bias_est.as_mut()
                             && let Some((gx, gy, gz)) = sample.gyro
                             && let Some(result) = est.push(nalgebra::Vector3::new(gx, gy, gz))
@@ -468,6 +502,26 @@ impl<'a> Imu<'a> {
                         }
                     }
                     Ok(None) => break,
+                    // The bus and the FIFO work, so no back-off below: INT1 paces
+                    // the retries, and the first valid sample is used at once.
+                    #[cfg(feature = "board-rev-b")]
+                    Err(chip::Error::GyroInvalid) => {
+                        drained += 1;
+                        error_count = error_count.saturating_add(1);
+                        latest = None;
+                        if !gyro_lost {
+                            gyro_lost = true;
+                            let mut failed = self.last_attitude;
+                            failed.timestamp = Instant::from_ticks(0);
+                            ATTITUDE.publish(failed);
+                            crate::crsf::TELEMETRY_ATTITUDE.signal(failed);
+                            crate::elle_event!(
+                                warn,
+                                crate::event::EVT_IMU_READ_ERRORS,
+                                "ICM-45686: gyro samples invalid, no attitude"
+                            );
+                        }
+                    }
                     Err(chip::Error::FifoOverflow) => {
                         // FIFO overflowed — flush and restart
                         error_count = error_count.saturating_add(1);

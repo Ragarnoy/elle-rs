@@ -115,7 +115,8 @@ jobs:
       - name: elle-control tests (rev B, nothing can arm, 800 Hz IMU)
         run: >-
           cargo test --locked -p elle-control --target x86_64-unknown-linux-gnu --features board-rev-b
-          --test board_rev_b --test attitude --test imu_raw --test imu_rate
+          --test board_rev_b --test attitude --test attitude_seed --test board_orientation --test imu_raw
+          --test imu_rate
       - name: elle-nav tests
         run: cargo test --locked -p elle-nav --target x86_64-unknown-linux-gnu
       - name: elle-ulog tests

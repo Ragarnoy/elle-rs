@@ -507,7 +507,7 @@ when built with `defmt-logging`.
 | 117 / 118 | Mag field implausible (corrected magnitude outside 0.15–0.85 G) for 0.5 s, or the raw reading frozen for 2 s and still frozen 0.5 s later / fit again for 5 s. Reported only: the AHRS keeps fusing it (`MAG_GATE_ENFORCED` off) |
 | 119 | Mag spikes rejected (median-of-3; at most one event per 10 s) |
 | 120 | Double-tap detected |
-| 121 | Tap calibration locked: a `tap-cal-lock` build, at boot; tap detection is off, so 120 never appears |
+| 121 | Tap calibration locked: a `tap-cal-lock` build or any rev B build, at boot; tap detection is off, so 120 never appears |
 | 130 / 131 / 132 | Heading hold engaged / disengaged / target set |
 | 140 / 141 | GNSS configuration timeout / partially accepted |
 | 150–158 | Level cal started, complete, failed moving (or refused armed), failed tilted, saved, save failed, cleared, loaded, nothing saved |

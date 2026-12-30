@@ -97,7 +97,7 @@ The workspace defaults to thumbv8m, so host crates need an explicit target:
 cargo build -p elle-rpc-host --target x86_64-unknown-linux-gnu
 cargo test  -p elle-control  --target x86_64-unknown-linux-gnu                          # eagle config
 cargo test  -p elle-control  --target x86_64-unknown-linux-gnu --features platform-dart  # dart config
-cargo test  -p elle-control  --target x86_64-unknown-linux-gnu --features board-rev-b --test board_rev_b --test attitude --test imu_raw --test imu_rate  # rev B
+cargo test  -p elle-control  --target x86_64-unknown-linux-gnu --features board-rev-b --test board_rev_b --test attitude --test attitude_seed --test board_orientation --test imu_raw --test imu_rate  # rev B
 cargo test  -p elle-nav      --target x86_64-unknown-linux-gnu
 cargo test  -p elle-ulog     --target x86_64-unknown-linux-gnu   # header fits the 4 KB buffer
 cargo test  -p elle-replay   --target x86_64-unknown-linux-gnu   # synthetic log, end to end
@@ -218,7 +218,8 @@ until 0007 is Implemented.
 Written for rev A (ICM-42686-P, 1 kHz). A `board-rev-b` build runs the same code with the
 ICM-45686 at 800 Hz: everything counted in samples derives from `IMU_UPDATE_FREQUENCY_HZ`,
 INT1 is the FIFO threshold (one frame) instead of DATA_RDY, and there is no double-tap.
-Never write 1 kHz or 1 ms into code that counts samples.
+Never write 1 kHz or 1 ms into code that counts samples. The shared log lines still say
+ICM-42686 on rev B: renaming them would change the rev A images.
 
 Steps 2–6 per sample are `elle_control::attitude::AttitudePipeline` (host-testable,
 the code a log replay runs); the driver keeps the FIFO, bias estimation, level-cal

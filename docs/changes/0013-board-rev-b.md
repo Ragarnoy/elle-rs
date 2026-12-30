@@ -79,8 +79,9 @@ firmware accepts only an ICM-42686-P.
   FIFO when data-ready rises, and if it isn't, every attitude is one sample old.
 - The anti-alias filters are switched on. PX4 says they are off after a reset, which would fold
   engine vibration into the control band.
-- An invalid gyro sample repeats the last rate for at most 50 ms, then counts as a read error; an
-  invalid accel is left out of the attitude.
+- An invalid gyro sample repeats the last rate for at most 50 ms; after that there is no attitude
+  until the first valid one (event 42). An invalid accel is left out of the attitude; after 1 s of
+  them event 42 says so, and none valid at boot stops it (event 40).
 - No double-tap calibration: the driver doesn't use the chip's own gesture detection.
 - **Keep the identity check** at boot, in every build: it is also what stops a released rev A
   image on a rev B board.
@@ -156,7 +157,7 @@ Don't build with `board-rev-b`. Nothing on rev A depends on it.
 
 - [x] `docs/OPERATIONS.md` (event 180, rev B wiring warnings)
 - [ ] `STATE_DIAGRAMS.md` (when arming is unlocked)
-- [ ] `TEST_PLAN.md` (rev B bench rows, with the drivers)
+- [x] `TEST_PLAN.md` (Part 9: IMU rows; barometer rows with its driver)
 - [x] `CLAUDE.md`
 - [ ] `crates/elle-ulog/README.md` (none so far)
 - [x] `CHANGELOG.md`
