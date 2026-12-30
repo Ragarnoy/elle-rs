@@ -214,13 +214,7 @@ pub(crate) async fn run_rpc(fc: &mut FlightController<'static>, epoch_ms: u64) -
                     );
                 }
                 RpcCommand::Arm => {
-                    if fc.arm() {
-                        elle_hardware::elle_event!(
-                            info,
-                            elle_hardware::event::EVT_MOTORS_ARMED,
-                            "Motors ARMED via RPC"
-                        );
-                    } else {
+                    if !fc.arm() {
                         elle_hardware::elle_event!(
                             warn,
                             elle_hardware::event::EVT_ARM_REFUSED_ESC_CONFIG,
@@ -237,11 +231,6 @@ pub(crate) async fn run_rpc(fc: &mut FlightController<'static>, epoch_ms: u64) -
                         rpc_throttle = 0.0;
                     }
                     fc.disarm();
-                    elle_hardware::elle_event!(
-                        info,
-                        elle_hardware::event::EVT_MOTORS_DISARMED,
-                        "Motors DISARMED via RPC"
-                    );
                 }
                 RpcCommand::Beep(tone) => {
                     // Never while armed, and nothing sends DShot in an
@@ -662,12 +651,22 @@ pub(crate) async fn run_rpc(fc: &mut FlightController<'static>, epoch_ms: u64) -
             publish_engine_output(fc);
         }
 
-        // Detect arm/disarm transitions → beep
+        // Detect arm/disarm transitions → beep + event, whatever caused them
         let now_armed = fc.is_armed();
         if now_armed && !was_armed {
             elle_hardware::dshot::BEEP_SIGNAL.signal(elle_hardware::dshot::BeepPattern::ArmBeep);
+            elle_hardware::elle_event!(
+                info,
+                elle_hardware::event::EVT_MOTORS_ARMED,
+                "Motors armed"
+            );
         } else if !now_armed && was_armed {
             elle_hardware::dshot::BEEP_SIGNAL.signal(elle_hardware::dshot::BeepPattern::DisarmBeep);
+            elle_hardware::elle_event!(
+                warn,
+                elle_hardware::event::EVT_MOTORS_DISARMED,
+                "Motors disarmed"
+            );
         }
         was_armed = now_armed;
 
