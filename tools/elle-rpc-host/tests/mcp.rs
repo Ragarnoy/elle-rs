@@ -268,6 +268,8 @@ struct Rig {
 }
 
 async fn rig(opts: Options) -> Rig {
+    // A probe that cannot exist: no test may attach to an aircraft on the bench.
+    elle_rpc_host::probe::set_selector("ffff:ffff:none".parse().unwrap());
     let (srv, host) = local_setup::<WireError>(64, "error");
     let fc: Shared = Arc::default();
     let (ev_tx, ev_rx) = tokio::sync::mpsc::channel(16);
@@ -514,7 +516,7 @@ async fn a_dropped_link_is_reported_not_waited_out() {
     let e = r.call("read", json!({"what": "status"})).await.unwrap_err();
     assert!(e.contains("link lost"), "{e}");
 
-    // `connect` opens a new link (there is no probe here) instead of keeping the dead one.
+    // `connect` opens a new link (`rig` names no real probe) instead of keeping the dead one.
     let e = r
         .call("connect", json!({"timeout_s": 1}))
         .await
