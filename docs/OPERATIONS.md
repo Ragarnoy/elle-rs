@@ -244,7 +244,7 @@ and restores the previous gains (event 92); a run never changes axis. After a su
 the middle position doesn't retune it; roll can be run again.
 
 **TUI (RPC mode):** `autotune pitch|roll [relay_deg] [cycles] [tl|zn|so]` (defaults 5°,
-6, `tl`; cycles 1–14, the most one run can measure) · `autotune abort` · `savepid` (save the current gains) · `clearpid` (back to
+6, `tl`; relay 1–10°; cycles 1–14, the most one run can measure) · `autotune abort` · `savepid` (save the current gains) · `clearpid` (back to
 firmware defaults on next boot; calibrations are kept). `clearpid` does nothing on the
 dart.
 
