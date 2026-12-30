@@ -27,3 +27,9 @@ uom = { version = "0.38.0", default-features = false, features = ["f32", "si", "
 [dev-dependencies]
 defmt = { version = "0.3.8", features = ["unstable-test"] }
 embedded-hal-mock = { version = "0.11.0", default-features = false, features = ["eh1", "embedded-hal-async"] }
+
+# Host only, so the firmware target never resolves it. `--lib` because
+# examples/linux-sync.rs needs upstream dev-dependencies this fork dropped:
+#   cargo test -p bmp390 --lib --features sync --target x86_64-unknown-linux-gnu
+[target.'cfg(not(target_os = "none"))'.dev-dependencies]
+tokio = { version = "1", default-features = false, features = ["macros", "rt"] }
