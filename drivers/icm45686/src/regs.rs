@@ -1,7 +1,8 @@
 //! The registers this driver uses.
 //!
 //! Checked against TDK's datasheet, DS-000577 rev 1.0; section numbers are its.
-//! The errata (AN-000364) and user guide (AN-000478) have not been seen.
+//! TDK doesn't publish the errata (AN-000364); what other drivers cite from them is
+//! in docs/changes/0013-board-rev-b.md. The user guide (AN-000365) has not been read.
 
 /// Address flag of a read.
 pub const READ: u8 = 0x80;
@@ -9,8 +10,8 @@ pub const READ: u8 = 0x80;
 /// Gyro mode in bits 3:2, accel mode in bits 1:0; 3 = low noise, 0 = off.
 pub const PWR_MGMT0: u8 = 0x10;
 pub const PWR_LOW_NOISE: u8 = 0x0F;
-/// Frames in the FIFO, over 0x12 and 0x13 (17.18; section 6 says bytes, which
-/// would stop the boot at the rate check). The register map lists the high byte first, but the chip starts little-endian (section 15).
+/// Frames in the FIFO, over 0x12 and 0x13 (17.18; section 6 says bytes, but
+/// PX4 measured the right rate with a threshold in frames). The register map lists the high byte first, but the chip starts little-endian (section 15).
 pub const FIFO_COUNT: u8 = 0x12;
 pub const FIFO_DATA: u8 = 0x14;
 
@@ -39,7 +40,9 @@ pub const MAX_RANGE_3200_HZ: u8 = 0x04;
 /// features are off, as after a reset). The depth changes in bypass only.
 pub const FIFO_CONFIG0: u8 = 0x1D;
 pub const FIFO_BYPASS_8K: u8 = 0x1F;
-/// Stop-on-full: what is waiting is never overwritten.
+/// Stop-on-full: what is waiting is never overwritten. **Never stream mode**: there,
+/// reading the last frame corrupts the ones after it until a flush (erratum
+/// AN-000364, as cited by Zephyr and iNav), and this driver empties the FIFO.
 pub const FIFO_STOP_ON_FULL_8K: u8 = 0x9F;
 /// Threshold in frames, low byte then high: writing the high byte applies both.
 pub const FIFO_THRESHOLD_LOW: u8 = 0x1E;

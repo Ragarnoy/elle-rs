@@ -848,13 +848,13 @@ host README).
 ## Part 9: Rev B Board Bring-Up (`board-rev-b` build, no ESCs, no props)
 
 Proposal [0013](docs/changes/0013-board-rev-b.md). Arming stays locked in this build; passing these
-rows is part of unlocking it, not enough on its own. Before row 1, read TDK's errata (AN-000364)
-against the driver.
+rows is part of unlocking it, not enough on its own. TDK's errata for the IMU
+can't be had, so rows 2, 6 and 7 are also where an unknown one would show.
 
 | # | Do | Expect | Pass |
 |---|----|--------|------|
 | 1 | Boot a flight build with the probe on, defmt log | `ICM-45686: initialized, sampling at 800 Hz`; no 40, 182 or 183 | [ ] |
-| 2 | Lie still for 10 s | Event 46 (gyro bias), no 41, 42 or 45 repeating; accel reads 1 g | [ ] |
+| 2 | Lie still for 10 s | Event 46 (gyro bias), no 41, 42, 45 or 184 repeating; accel reads 1 g | [ ] |
 | 3 | RPC build: `elle mcp`, `read core1` a few times over a minute | 800 wake-ups/s, or about 1600 if INT1 follows the FIFO level: note which; note busy time | [ ] |
 | 4 | Tilt nose up, nose down, right down, left down, then turn right | Same signs as a rev A board mounted the same way, on each airframe | [ ] |
 | 5 | Turn exactly one full turn about each axis, by hand against an edge | Integrated angle 360° ± 10° (the chip's clock alone may be 8° off; a wrong rate or scale shows as 20 % or 50 %) | [ ] |

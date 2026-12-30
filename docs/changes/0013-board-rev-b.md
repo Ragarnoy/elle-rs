@@ -27,7 +27,7 @@ its settings and log regions lie past the end of a 2 MB chip.
 
 | # | Decision | Recommendation | Cost of the recommendation |
 |---|---|---|---|
-| 1 | IMU | **Decided 2026-12-30: ICM-45686.** The recommendation was to take it only with TDK's datasheet and errata in hand, otherwise the ICM-42686-P; the datasheet has since been checked, the errata are missing, see [What the driver rests on](#what-the-driver-rests-on) | The 45686 needs a new driver, has no 1 kHz rate (it would run at 800 Hz) and no compatible double-tap. The 42686-P is noisier; stock not checked |
+| 1 | IMU | **Decided 2026-12-30: ICM-45686.** The recommendation was to take it only with TDK's datasheet and errata in hand, otherwise the ICM-42686-P; the datasheet has since been checked, the errata can't be had, see [What the driver rests on](#what-the-driver-rests-on) | The 45686 needs a new driver, has no 1 kHz rate (it would run at 800 Hz) and no compatible double-tap. The 42686-P is noisier; stock not checked |
 | 2 | Tie GPIO22 to ground as a rev B marker | **Yes** | One pin, a small layout edit. Without it, telling the boards apart relies on unconfirmed flash behaviour |
 | 3 | J7 and J10 on their own I2C bus (GPIO18/19) | **Yes** | Two pull-ups and routing. On the shared bus, a shorted cable also stops the barometer |
 | 4 | J10 pin order | **5V, TX, RX, SCL, SDA, GND**, the usual autopilot order | Some rerouting. As drawn, a standard GPS cable puts 5 V on GPIO29 and ground on GPIO8 |
@@ -87,11 +87,11 @@ firmware accepts only an ICM-42686-P.
 
 ### What the driver rests on
 
-TDK's datasheet, **DS-000577 rev 1.0**, read register by register on 2026-12-30. The errata
-(AN-000364) and the user guide (AN-000365) are still missing.
+TDK's datasheet, **DS-000577 rev 1.0**, read register by register on 2026-12-30.
 
 Confirmed: every register and bit used, little-endian data and FIFO count, the 16-byte frame and
-its header, both scales, the temperature scale, SPI mode 0 (our 8 MHz against 24), INT1 on pin 4,
+its header, both scales, the temperature scale, a FIFO count and threshold in frames (section 6 says
+bytes, but PX4 measured the right rate that way), SPI mode 0 (our 8 MHz against 24), INT1 on pin 4,
 status cleared by reading, FIFO order and depth, the indirect-access timing, start-up times.
 
 **Axes.** The drawing (figures 4 and 14) puts +X to the right and +Y up with pin 1 at the top left.
@@ -114,14 +114,29 @@ The datasheet changed three things:
   2400 Hz: at least 27 dB on whatever would fold to below 30 Hz from there, for 0.5 ms of delay.
   Rev A at 1 kHz folds 789 Hz to 211 Hz, outside the band.
 
+**The errata (AN-000364)** are named in the datasheet and in TDK's own driver, but nobody seems to
+be able to download them. Three items are known from other projects' code and commit messages:
+
+| Erratum | Cited by | Here |
+|---|---|---|
+| In **stream** mode, reading the last frame in the FIFO corrupts the frames after it, until a flush | Zephyr; iNav, which chose stop-on-full because of it | Not affected: stop-on-full, as in PX4, ArduPilot and iNav, which also empty the FIFO. Never switch to stream mode |
+| 2.2: the first read of the FIFO count can be stale | PX4, ArduPilot | Read twice, the second one is used |
+| 2.5: an external clock with 6.4 kHz output can corrupt samples | ArduPilot | Not affected: internal clock, 3.2 kHz |
+
+There may be others, so the driver doesn't wait for the document but the bench gates matter more.
+
+ArduPilot also reports samples **marked invalid on every axis for 15 to 30 ms, often as a motor
+starts or stops** (its PR 34881; cause not given). The driver holds the last gyro rate for up to
+50 ms, leaves the accel out, and reports event 184. Bench gate: starting and stopping the engines,
+props off.
+
 Still open:
 
 | Item | Known from | If it is wrong |
 |---|---|---|
-| The errata | PX4 cites one item, a stale first read of the FIFO count; the driver reads it twice | Unknown until read |
-| Cut-off and delay of the chip's own filter | Not in the datasheet (user guide) | More delay than the gains expect; vibration within 30 Hz of 3.2 kHz gets through |
-| The FIFO count is in frames | The register description; section 6 says bytes | The boot stops at the rate check |
-| Interpolator left on with that filter | PX4's setting; the datasheet describes it for an external clock | A little more delay |
+| Other errata | Not published | Unknown |
+| Cut-off and delay of the chip's own filter | Not in the datasheet. ArduPilot, from the user guide (AN-000365): 0.96 ms through the gyro path at 3.2 kHz, 0.33 ms with the filter off. With the averaging, about 1.4 ms | More delay than the gains expect; vibration within 30 Hz of 3.2 kHz gets through |
+| Interpolator left on with that filter | PX4's and ArduPilot's setting; Zephyr leaves it off, as the datasheet describes it for an external clock | A little more delay |
 | −32768 marks an invalid axis | Linux, PX4 and ArduPilot; not in the datasheet | Invalid readings would be used as real ones |
 
 The chip's own oscillator may be 2.25 % off (±1.25 %, and ±1 % over temperature), and the attitude
@@ -137,7 +152,7 @@ the driver leaves them on, which costs a little current.
 
 **Next:**
 
-1. **TDK's errata** (AN-000364), and the user guide (AN-000365) for the filter.
+1. **The user guide** (AN-000365) for the filter's cut-off and delay.
 2. **BMP581.** Rev B builds still have the BMP390 driver, which finds nothing (event 44). Publish only a new conversion. An unstarted chip otherwise reads about −2,190 m.
 3. **I2C faults.** Only the failing device drops out, and it is retried, because the module is on
    a cable. Rev A keeps its rule.
@@ -147,7 +162,7 @@ the driver leaves them on, which costs a little current.
 ## Interfaces
 
 - **Events:** block 180–189. 180 = arming locked (built). 182 = IMU rate
-  wrong, 183 = second IMU missing (built). Reserved: 181 wrong board.
+  wrong, 183 = second IMU missing, 184 = IMU samples marked invalid (built). Reserved: 181 wrong board.
 - **RPC:** `BUILD_FEATURE_BOARD_REV_B`; `EraseULog` error `ULOG_ERR_NO_REGION`.
 - **Flash:** same keys and formats, at a new address on rev B. Settings don't move with a board swap.
 - **ULog, CRSF, LED:** none.
@@ -178,7 +193,8 @@ the driver leaves them on, which costs a little current.
 - **Bench, before arming is unlocked**, per airframe: settings survive a power cycle and stay in
   0x1F0000–0x1FFFFF; IMU rate within 3 %; all four tilts and a yaw turn with the right signs;
   barometer against a known height step; J10 and J7 shorted and unplugged while running; ESC and
-  servo outputs, props off; 0012's rows.
+  servo outputs, props off; engines started and stopped 20 times, props off, with no attitude jump
+  (note any event 184); 0012's rows.
 - **Flight:** Manual first, with vibration logged, then Stabilized.
 
 ## Rollback

@@ -680,17 +680,21 @@ fn an_invalid_gyro_holds_the_last_rate_for_50_ms_only() {
     send([500, 0, 0]);
     one(&mut d);
     send([1000, 0, 0]);
-    let good = one(&mut d).gyro;
+    let measured = one(&mut d);
+    assert!(!measured.gyro_held);
+    let good = measured.gyro;
     for _ in 0..RATE_HZ / 20 {
         send(bad);
-        assert_eq!(one(&mut d).gyro, good);
+        let s = one(&mut d);
+        assert_eq!((s.gyro, s.gyro_held), (good, true));
     }
     for _ in 0..3 {
         send(bad);
         assert_eq!(d.read_sample(), Err(Error::GyroInvalid));
     }
     send([2000, 0, 0]);
-    assert!(one(&mut d).gyro.unwrap().0 > good.unwrap().0);
+    let s = one(&mut d);
+    assert!(s.gyro.unwrap().0 > good.unwrap().0 && !s.gyro_held);
     send(bad);
     one(&mut d);
 }

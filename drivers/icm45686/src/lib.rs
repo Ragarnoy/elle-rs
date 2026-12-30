@@ -47,7 +47,8 @@ const FIFO_OVERFLOW_FRAMES: u16 = 480;
 const HEADER_MASK: u8 = 0b1111_0000;
 const HEADER_ACCEL_GYRO: u8 = 0b0110_0000;
 /// The chip writes this on an axis that has no valid value, say Linux, PX4 and
-/// ArduPilot; the datasheet doesn't mention it.
+/// ArduPilot; the datasheet doesn't mention it. ArduPilot users saw runs of 15 to
+/// 30 ms on every axis, often as a motor starts or stops (its PR 34881).
 const INVALID: i16 = i16::MIN;
 /// The last good rate stands in for invalid gyro samples this long (50 ms).
 /// ArduPilot reports runs of 15–30 ms after a motor step.
@@ -70,6 +71,8 @@ pub struct Sample {
     pub accel: Option<(f32, f32, f32)>,
     /// rad/s; the last valid rate while the chip marks it invalid, at most 50 ms.
     pub gyro: Option<(f32, f32, f32)>,
+    /// `gyro` is that last valid rate, not a measurement.
+    pub gyro_held: bool,
     pub temperature_celsius: f32,
 }
 
@@ -204,8 +207,8 @@ impl<SPI: SpiDevice> Icm45686<SPI> {
     pub fn read_sample(&mut self) -> Res<Option<(Sample, bool)>, SPI> {
         // Status first: a sample that arrives after this raises INT1 again.
         self.read(INT1_STATUS0)?;
-        // The first read of the count can be stale (erratum AN-000364 2.2, as
-        // cited by PX4): use the second.
+        // The first read of the count can be stale (erratum AN-000364 2.2, cited
+        // by PX4 and ArduPilot): use the second.
         self.fifo_count()?;
         let count = self.fifo_count()?;
         if count > FIFO_FRAMES {
@@ -259,6 +262,7 @@ impl<SPI: SpiDevice> Icm45686<SPI> {
             Sample {
                 accel: accel.scaled(ACCEL_SCALE),
                 gyro: Some(gyro),
+                gyro_held: self.gyro_held > 0,
                 // 8-bit in the frame: 0.5 °C steps about 25 °C.
                 temperature_celsius: f32::from(temperature) / 2.0 + 25.0,
             },

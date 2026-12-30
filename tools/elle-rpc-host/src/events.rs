@@ -126,6 +126,7 @@ pub const fn label(code: u16) -> &'static str {
         180 => "Arming locked: rev B board, bench gates not passed",
         182 => "IMU sample rate wrong: boot stopped",
         183 => "Second IMU (U6) did not answer",
+        184 => "IMU marked samples invalid: last gyro rate held",
         _ => "unknown",
     }
 }

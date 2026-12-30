@@ -382,6 +382,8 @@ impl<'a> Imu<'a> {
         // its last rate may stand in, and accel samples missing in a row.
         #[cfg(feature = "board-rev-b")]
         let (mut gyro_lost, mut accel_missing) = (false, 0u32);
+        #[cfg(feature = "board-rev-b")]
+        let mut invalid_reported: Option<Instant> = None;
         #[cfg(not(feature = "tap-cal-lock"))]
         let mut tap_counter: u32 = 0;
         let mut last_catchup_event: Option<Instant> = None;
@@ -463,6 +465,19 @@ impl<'a> Imu<'a> {
                                     crate::event::EVT_IMU_READ_ERRORS,
                                     "ICM-45686: no valid accel for 1 s, attitude from the gyro alone"
                                 );
+                            }
+                            if sample.gyro_held || sample.accel.is_none() {
+                                error_count = error_count.saturating_add(1);
+                                if invalid_reported
+                                    .is_none_or(|t| t.elapsed() >= Duration::from_secs(1))
+                                {
+                                    invalid_reported = Some(Instant::now());
+                                    crate::elle_event!(
+                                        warn,
+                                        crate::event::EVT_IMU_SAMPLES_INVALID,
+                                        "ICM-45686: samples marked invalid, last gyro rate held"
+                                    );
+                                }
                             }
                         }
                         if let Some(est) = self.bias_est.as_mut()
