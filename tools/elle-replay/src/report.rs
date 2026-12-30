@@ -113,8 +113,14 @@ impl From<&Score> for ScoreRow {
 /// The filter comparison (`compare`).
 #[derive(Clone, Debug, Serialize)]
 pub struct Comparison {
-    /// Share of samples the gyro reference covers, %.
+    /// Share of all samples the gyro reference covers, %: mostly straight
+    /// flight and time on the ground.
     pub reference_coverage_pct: f64,
+    /// Time spent turning (`reference::turn_coverage`), s, and the share of it
+    /// the reference covers, %: the coverage TEST_PLAN 7.3 asks for. `None`
+    /// without a turn.
+    pub turn_seconds: f64,
+    pub turn_coverage_pct: Option<f64>,
     /// Against the gyro reference, in turns.
     pub vs_reference: Vec<ScoreRow>,
     /// Against the simulated truth (simulations only).
@@ -209,6 +215,7 @@ pub fn analyse(
         };
         let refr = reference::build(&replay);
         let covered = refr.iter().filter(|r| r.is_some()).count();
+        let (turning, turn_covered) = reference::turn_coverage(&replay, &refr);
         let rows = |s: Vec<Score>| s.iter().map(ScoreRow::from).collect::<Vec<_>>();
         let truth_angles: Option<Vec<Option<[f32; 3]>>> = truth.map(|t| {
             replay
@@ -222,6 +229,9 @@ pub fn analyse(
         });
         Comparison {
             reference_coverage_pct: 100.0 * covered as f64 / refr.len().max(1) as f64,
+            turn_seconds: turning as f64 / 1000.0,
+            turn_coverage_pct: (turning > 0)
+                .then_some(100.0 * turn_covered as f64 / turning as f64),
             vs_reference: rows(reference::score_all_by(&replay, &refr, select)),
             vs_truth: truth_angles
                 .as_ref()

@@ -122,7 +122,10 @@ fn print_report(r: &Report) {
     }
     if let Some(cmp) = &r.comparison {
         println!(
-            "\n  gyro reference: covers {:.0}% of the samples (needs straight-and-level stretches of {} s between manoeuvres)",
+            "\n  gyro reference: covers {} of the turn time ({:.1} s turning), {:.0}% of all samples (needs straight-and-level stretches of {} s between manoeuvres)",
+            cmp.turn_coverage_pct
+                .map_or("none".into(), |p| format!("{p:.0}%")),
+            cmp.turn_seconds,
             cmp.reference_coverage_pct,
             reference::ANCHOR_S
         );

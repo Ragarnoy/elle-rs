@@ -45,3 +45,41 @@ fn a_mag_what_if_names_the_mapping_it_ran() {
     assert_eq!((m.logged_deg, m.what_if_deg), (None, 90.0));
     assert!(analyse(&f.ulog, &Options::default()).mag_axes.is_none());
 }
+
+#[test]
+fn reference_coverage_is_told_for_the_turns_alone() {
+    // The reference runs 20 s from its anchor, so it misses most of a 60 s
+    // turn, which the straight flight around it hides.
+    // (The mag what-if scores with the fewest filters.)
+    let opts = Options {
+        mag_axes_deg: Some(90.0),
+        ..Options::default()
+    };
+    let coverage = |turn_secs| {
+        let profile = [
+            Segment::Straight { secs: 30.0 },
+            Segment::Turn {
+                bank_deg: 30.0,
+                secs: turn_secs,
+            },
+            Segment::Straight { secs: 5.0 },
+        ];
+        let f = sim::fly(&Config::default(), &profile).unwrap();
+        let c = analyse(&f.ulog, &opts).comparison.unwrap();
+        assert!(
+            (c.turn_seconds - turn_secs).abs() < 1.0,
+            "{}",
+            c.turn_seconds
+        );
+        (c.reference_coverage_pct, c.turn_coverage_pct.unwrap())
+    };
+    let (all, turns) = coverage(60.0);
+    assert!(all > 50.0, "{all:.0}% of all samples");
+    assert!((30.0..36.0).contains(&turns), "{turns:.0}% of the turn");
+    let (_, turns) = coverage(15.0);
+    assert!(turns > 99.0, "{turns:.0}% of the turn");
+    // No turn, no figure.
+    let f = sim::fly(&Config::default(), &[Segment::Straight { secs: 5.0 }]).unwrap();
+    let c = analyse(&f.ulog, &opts).comparison.unwrap();
+    assert_eq!((c.turn_seconds, c.turn_coverage_pct), (0.0, None));
+}

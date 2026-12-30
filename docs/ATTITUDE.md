@@ -121,7 +121,8 @@ which turns without banking).
 
 In simulation the reference is within 0.03° of truth in turns, 0.12° with 2 m/s² of
 vibration and 0.03°/s of residual gyro bias, and ranks the filters exactly as truth
-does. It needs straight-and-level stretches between manoeuvres; its coverage is printed.
+does. It needs straight-and-level stretches between manoeuvres; its coverage is
+printed, of the turn time (turn rate > 6°/s) and of all samples.
 
 ## Simulated results
 
