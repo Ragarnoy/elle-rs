@@ -449,14 +449,14 @@ pub struct Aid {
     pub accel_earth: Option<Vector3<f32>>,
 }
 
-/// The acceleration from two fixes stays usable this many samples (ms).
-const ACCEL_FRESH_SAMPLES: u32 = 300;
+/// The acceleration from two fixes stays usable this long, ms.
+const ACCEL_FRESH_MS: u32 = 300;
 /// Two fixes further apart than this give no acceleration, µs.
 const ACCEL_MAX_SPAN_US: u64 = 500_000;
 
 /// The last two GNSS fixes, turned into an [`Aid`] at any later sample. Ages
-/// are counted in samples (1 ms each), so a replay decides freshness exactly
-/// as the aircraft did.
+/// are counted in samples (`AHRS_SAMPLE_PERIOD_US` each), so a replay decides
+/// freshness exactly as the aircraft did.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct GnssAid {
     prev: Option<GnssFix>,
@@ -474,9 +474,10 @@ impl GnssAid {
         let Some(last) = self.last else {
             return Aid::default();
         };
-        let age = index.wrapping_sub(last.index);
+        let age_us = u64::from(index.wrapping_sub(last.index)) * elle_config::AHRS_SAMPLE_PERIOD_US;
+        let age_ms = u32::try_from(age_us / 1000).unwrap_or(u32::MAX);
         let v = Vector3::from(last.vel_ned);
-        let speed = usable_ground_speed(v.norm(), age, last.pvt);
+        let speed = usable_ground_speed(v.norm(), age_ms, last.pvt);
         let accel_earth = self
             .prev
             .filter(|prev| {
@@ -484,7 +485,7 @@ impl GnssAid {
                     && last.pvt
                     && last.t_us > prev.t_us
                     && last.t_us - prev.t_us <= ACCEL_MAX_SPAN_US
-                    && age <= ACCEL_FRESH_SAMPLES
+                    && age_ms <= ACCEL_FRESH_MS
             })
             .map(|prev| {
                 let dt = (last.t_us - prev.t_us) as f32 * 1e-6;

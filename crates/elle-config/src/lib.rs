@@ -110,7 +110,9 @@ pub const CONTROL_LOOP_FREQUENCY_HZ: u32 = (1000 / CONTROL_LOOP_PERIOD_MS) as u3
 pub const CONTROL_LOOP_DT: f32 = CONTROL_LOOP_PERIOD_MS as f32 / 1000.0;
 // The integer frequency (tick counts, divisors) must be exact.
 const _: () = assert!(1000 % CONTROL_LOOP_PERIOD_MS == 0);
-pub const IMU_UPDATE_FREQUENCY_HZ: u32 = 1000; // IMU reads at 1kHz
+/// IMU sample rate. The only literal: the AHRS step and everything counted in
+/// samples derive from it.
+pub const IMU_UPDATE_FREQUENCY_HZ: u32 = 1000;
 /// ICM-42686 full-scale ranges as its driver configures them (icm426xx
 /// `ICM42686`): they fix the scale from 20-bit FIFO integers to physical units,
 /// which the raw IMU capture (`elle_control::imu_raw`) reproduces.
@@ -214,7 +216,9 @@ pub const IMU_CALIBRATION_TIMEOUT_S: u64 = 120; // Calibration timeout
 
 // IMU SPI parameters (ICM-42686-P)
 pub const IMU_SPI_FREQ: u32 = 8_000_000; // 8 MHz SPI clock (ICM-42686-P rated to 24 MHz reads)
-pub const AHRS_SAMPLE_PERIOD_US: u64 = 1000; // 1ms (matches 1 kHz ICM ODR)
+/// The fixed step the AHRS integrates over: one IMU sample.
+pub const AHRS_SAMPLE_PERIOD_US: u64 = 1_000_000 / IMU_UPDATE_FREQUENCY_HZ as u64;
+const _: () = assert!(AHRS_SAMPLE_PERIOD_US * IMU_UPDATE_FREQUENCY_HZ as u64 == 1_000_000);
 /// Madgwick AHRS filter gain (higher = faster convergence, more noise)
 pub const AHRS_BETA: f32 = 0.033;
 /// How the AHRS removes the aircraft's own acceleration from the accel before
@@ -261,8 +265,8 @@ const _: () = assert!(AHRS_TURN_COMP_MIN_SPEED_MS > 0.0 && AHRS_TURN_COMP_RAMP_S
 /// within ~4 % and costs ~7 ms of group delay. Size it from an `imu-raw-log`
 /// capture.
 pub const GYRO_RATE_LPF_HZ: f32 = 30.0;
-/// Magnetometer read interval in IMU ticks (100 = 10Hz at 1kHz IMU rate)
-pub const MAG_READ_INTERVAL_TICKS: u32 = 100;
+/// Magnetometer read interval in IMU ticks (10 Hz)
+pub const MAG_READ_INTERVAL_TICKS: u32 = IMU_UPDATE_FREQUENCY_HZ / 10;
 /// MMC5616WA continuous-mode rate. At the default bandwidth (BW=00, 6.6 ms)
 /// with automatic SET/RESET the datasheet maximum is 75 Hz. Kept well above the
 /// read rate so every read gets a fresh sample (≤ 20 ms old).
@@ -311,8 +315,8 @@ pub const MAG_CAL_MIN_SPAN_COUNTS: f32 = 5000.0;
 const _: () = assert!(MAG_FIELD_MIN_G > 0.0 && MAG_FIELD_MIN_G < MAG_FIELD_MAX_G);
 const _: () = assert!(MAG_DROP_S > 0.0 && MAG_RESTORE_S >= MAG_DROP_S && MAG_STALE_S > 0.0);
 const _: () = assert!(MAG_CAL_SAMPLES >= 10 && MAG_CAL_SAMPLES <= u16::MAX as u32);
-/// Barometer read interval in IMU ticks (50 = 20Hz at 1kHz IMU rate)
-pub const BARO_READ_INTERVAL_TICKS: u32 = 50;
+/// Barometer read interval in IMU ticks (20 Hz)
+pub const BARO_READ_INTERVAL_TICKS: u32 = IMU_UPDATE_FREQUENCY_HZ / 20;
 /// Most IMU FIFO samples fused per DATA_RDY wake-up (~250 µs each). Bounds how
 /// long a catch-up can hold off Core1 housekeeping; a larger backlog drains
 /// over the following wake-ups.
@@ -567,12 +571,12 @@ pub const TAP_CAL_MAX_GYRO_RAD_S: f32 = 0.5; // ~30°/s — gyro must be quiet
 pub const TAP_CAL_THROTTLE_MAX_RAW: u16 = 200; // Raw CRSF throttle must be below this
 pub const TAP_CAL_THROTTLE_MAX_NORM: f32 = 0.05; // Normalized throttle must be below this
 
-// Level calibration (IMU mounting offset). Samples are at the 1 kHz IMU rate.
-/// Samples discarded before averaging, so the tap that triggered a field
+// Level calibration (IMU mounting offset). Counted in IMU samples.
+/// Samples discarded before averaging (0.5 s), so the tap that triggered a field
 /// calibration has died out before collection starts.
-pub const LEVEL_CAL_SETTLE_SAMPLES: u32 = 500;
+pub const LEVEL_CAL_SETTLE_SAMPLES: u32 = IMU_UPDATE_FREQUENCY_HZ / 2;
 /// Samples averaged into the gravity vector (2 s).
-pub const LEVEL_CAL_SAMPLES: u32 = 2000;
+pub const LEVEL_CAL_SAMPLES: u32 = 2 * IMU_UPDATE_FREQUENCY_HZ;
 /// Any gyro magnitude above this during collection fails the run as "moving".
 /// ~6°/s: well above sensor noise on a still airframe, well below handling.
 pub const LEVEL_CAL_MAX_GYRO_RAD_S: f32 = 0.1;
@@ -619,9 +623,9 @@ const _: () = assert!(
         || MAG_AXES_YAW_DEG == 270.0
 );
 
-// Gyro bias estimation at boot. Samples are at the 1 kHz IMU rate.
+// Gyro bias estimation at boot. Counted in IMU samples.
 /// Samples averaged into the bias once the board has been still for all of them (1 s).
-pub const GYRO_BIAS_SAMPLES: u32 = 1000;
+pub const GYRO_BIAS_SAMPLES: u32 = IMU_UPDATE_FREQUENCY_HZ;
 /// Peak-to-peak spread on any axis above which the window restarts as "moving".
 /// ~2°/s: several times the ICM-42686 noise at 1 kHz, far below handling.
 pub const GYRO_BIAS_MAX_SPREAD_RAD_S: f32 = 0.035;
@@ -630,7 +634,18 @@ pub const GYRO_BIAS_MAX_SPREAD_RAD_S: f32 = 0.035;
 pub const GYRO_BIAS_MAX_RAD_S: f32 = 0.1;
 /// Give up after this many samples without a still window (10 s) and fly with
 /// zero bias, flagged as uncalibrated.
-pub const GYRO_BIAS_TIMEOUT_SAMPLES: u32 = 10_000;
+pub const GYRO_BIAS_TIMEOUT_SAMPLES: u32 = 10 * IMU_UPDATE_FREQUENCY_HZ;
+
+// Rev A flies these values; a change to the rate must be deliberate.
+const _: () = assert!(
+    AHRS_SAMPLE_PERIOD_US == 1000
+        && MAG_READ_INTERVAL_TICKS == 100
+        && BARO_READ_INTERVAL_TICKS == 50
+        && LEVEL_CAL_SETTLE_SAMPLES == 500
+        && LEVEL_CAL_SAMPLES == 2000
+        && GYRO_BIAS_SAMPLES == 1000
+        && GYRO_BIAS_TIMEOUT_SAMPLES == 10_000
+);
 
 // Setpoint smoothing parameters
 /// Time constant of the stick-to-setpoint low-pass. Set in seconds so the feel

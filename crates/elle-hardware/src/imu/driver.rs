@@ -151,7 +151,11 @@ impl<'a> Imu<'a> {
         let spi_dev = self.spi_dev.take().expect("SPI device already consumed");
         let icm_uninit = icm426xx::ICM42686::new(spi_dev);
         let config = icm426xx::Config {
-            rate: icm426xx::OutputDataRate::Hz1000,
+            rate: {
+                // The AHRS step derives from this constant: they must agree.
+                const { core::assert!(elle_config::IMU_UPDATE_FREQUENCY_HZ == 1000) };
+                icm426xx::OutputDataRate::Hz1000
+            },
             ..Default::default()
         };
         match icm_uninit.initialize(embassy_time::Delay, config) {
