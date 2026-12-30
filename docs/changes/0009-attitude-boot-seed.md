@@ -62,15 +62,16 @@ the aircraft was turned through N, W, S and E, and was −1° to −3° once set
 Roll moves too (up to ~17°). Once settled the attitude is good: LOG_0107 then holds
 pitch 0.0–0.1°, roll −1.4° for minutes.
 
-Once armed in Stabilized the controller acts on it: LOG_0107 switched to
-Stabilized ~22 s after boot and both elevons went to their stops (1999 / 1001 µs at
-25 s) against a phantom −34° nose-down, easing back as the attitude settled (1635 /
-1385 µs at 50 s). That is a full nose-up command at launch. (An earlier version of this
-text called LOG_0107 disarmed. The flight law enables the attitude controller only when
-armed and holds the elevons centred otherwise, so its armed state is to be re-checked
-in the log.) (The 2026-11-14
-trim sessions, LOG_0096–0104, were in Manual: surfaces at the trim values
-throughout, so those trims are unaffected.)
+In Stabilized the controller acts on it, but only once armed: the flight law enables
+the attitude controller only when armed and holds the elevons centred otherwise.
+LOG_0107 shows the effect: switched to Stabilized ~22 s after boot, both elevons went to
+their stops (1999 / 1001 µs at 25 s) against a phantom −34° nose-down, easing back as
+the attitude settled (1635 / 1385 µs at 50 s). That is a full nose-up command at launch.
+Whether it was armed is unconfirmed: an earlier version of this text called the log
+disarmed, which doesn't fit the flight law, so check its armed state in the log.
+
+The 2026-11-14 trim sessions, LOG_0096–0104, were in Manual: surfaces at the trim values
+throughout, so those trims are unaffected.
 
 **Cause.** The heading converges at the same time: in LOG_0107 yaw goes from −7° to
 −155° over 50 s while pitch makes its excursion, and settles when pitch does; LOG_0089
