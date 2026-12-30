@@ -48,7 +48,7 @@ const HEADER_MASK: u8 = 0b1111_0000;
 const HEADER_ACCEL_GYRO: u8 = 0b0110_0000;
 /// The chip writes this on an axis that has no valid value, say Linux, PX4 and
 /// ArduPilot; the datasheet doesn't mention it. ArduPilot users saw runs of 15 to
-/// 30 ms on every axis, often as a motor starts or stops (its PR 34881).
+/// 30 ms on every axis, often as a motor starts or stops (its PR 35372).
 const INVALID: i16 = i16::MIN;
 /// The last good rate stands in for invalid gyro samples this long (50 ms).
 /// ArduPilot reports runs of 15–30 ms after a motor step.
@@ -58,6 +58,8 @@ const GYRO_HOLD_SAMPLES: u32 = RATE_HZ / 20;
 const MAX_EMPTY_READS: u32 = 10;
 
 const RESET_POLLS: u32 = 10;
+/// At least 2 µs each.
+const FLUSH_POLLS: u32 = 50;
 /// The gyro takes 35 ms to start (typical), the accel 10 ms.
 const SENSOR_START_MS: u32 = 60;
 /// Between indirect register accesses (at least 4 µs).
@@ -196,6 +198,13 @@ impl<SPI: SpiDevice> Icm45686<SPI> {
         self.write(FIFO_CONFIG3, FIFO_ACCEL_GYRO)?;
         self.write(FIFO_CONFIG0, FIFO_BYPASS_8K)?;
         self.write(FIFO_CONFIG2, config2 | FIFO_FLUSH | FIFO_AT_LEAST)?;
+        // The bit clears when the flush is done, say iNav and ArduPilot. The
+        // datasheet doesn't, so go on if it stays set.
+        for _ in 0..FLUSH_POLLS {
+            if self.read(FIFO_CONFIG2)? & FIFO_FLUSH == 0 {
+                break;
+            }
+        }
         self.write(FIFO_THRESHOLD_LOW, FRAMES as u8)?;
         self.write(FIFO_THRESHOLD_HIGH, 0)?;
         self.write(FIFO_CONFIG0, FIFO_STOP_ON_FULL_8K)?;
@@ -207,8 +216,8 @@ impl<SPI: SpiDevice> Icm45686<SPI> {
     pub fn read_sample(&mut self) -> Res<Option<(Sample, bool)>, SPI> {
         // Status first: a sample that arrives after this raises INT1 again.
         self.read(INT1_STATUS0)?;
-        // The first read of the count can be stale (erratum AN-000364 2.2, cited
-        // by PX4 and ArduPilot): use the second.
+        // The first read of the count can be stale (erratum AN-000364 2.2, as
+        // cited by PX4): use the second.
         self.fifo_count()?;
         let count = self.fifo_count()?;
         if count > FIFO_FRAMES {

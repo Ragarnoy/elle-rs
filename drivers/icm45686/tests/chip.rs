@@ -44,6 +44,8 @@ struct Chip {
     busy_until: u64,
     /// A sample arrives right after the count has been read.
     late_sample: bool,
+    /// Reads of 0x20 until a flush is done.
+    flushing: u32,
 }
 
 impl Chip {
@@ -117,6 +119,7 @@ impl Chip {
                 );
                 if v & 0x80 != 0 {
                     self.fifo.clear();
+                    self.flushing = 5;
                 }
                 self.regs.insert(r, v & !0x80);
             }
@@ -137,6 +140,7 @@ impl Chip {
             }
             0x1D => {
                 let old = self.reg(r);
+                assert!(v >> 6 == 0 || self.flushing == 0, "FIFO on during a flush");
                 assert!(
                     v & 0x3F == old & 0x3F || old >> 6 == 0,
                     "FIFO depth changed outside bypass"
@@ -230,6 +234,10 @@ impl Chip {
             0x7E => {
                 self.ireg_gap_ok();
                 buf[1] = self.iregs.get(&self.ireg_addr).copied().unwrap_or(0);
+            }
+            0x20 => {
+                buf[1] = self.reg(0x20) | u8::from(self.flushing > 0) << 7;
+                self.flushing = self.flushing.saturating_sub(1);
             }
             0x19 => {
                 buf[1] = u8::from(self.int1) << 1 | u8::from(self.reset_done) << 7;

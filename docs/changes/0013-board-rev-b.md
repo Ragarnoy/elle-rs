@@ -117,19 +117,20 @@ The datasheet changed three things:
   2400 Hz: at least 27 dB on whatever would fold to below 30 Hz from there, for 0.5 ms of delay.
   Rev A at 1 kHz folds 789 Hz to 211 Hz, outside the band.
 
-**The errata (AN-000364)** are named in the datasheet and in TDK's own driver, but nobody seems to
-be able to download them. Three items are known from other projects' code and commit messages:
+**The errata (AN-000364)** are named in the datasheet and in TDK's own driver, but TDK
+doesn't offer them for download. PX4 and ArduPilot developers quote them by section, up to 2.5, so
+there are probably at least two more than the three known from their work:
 
 | Erratum | Cited by | Here |
 |---|---|---|
-| In **stream** mode, reading the last frame in the FIFO corrupts the frames after it, until a flush | Zephyr; iNav, which chose stop-on-full because of it | Not affected: stop-on-full, as in PX4, ArduPilot and iNav, which also empty the FIFO. Never switch to stream mode |
-| 2.2: the first read of the FIFO count can be stale | PX4, ArduPilot | Read twice, the second one is used |
+| In **stream** mode, reading the last frame in the FIFO corrupts the frames after it, until a flush | Zephyr; iNav, which chose stop-on-full because of it | Not affected, as far as anyone reports: stop-on-full, as in PX4 and ArduPilot, which also empty the FIFO. Never switch to stream mode |
+| 2.2: the first read of the FIFO count can be stale | PX4 | Read twice, the second one is used |
 | 2.5: an external clock with 6.4 kHz output can corrupt samples | ArduPilot | Not affected: internal clock, 3.2 kHz |
 
-There may be others, so the driver doesn't wait for the document but the bench gates matter more.
+The driver doesn't wait for the rest, but the bench gates matter more.
 
 ArduPilot also reports samples **marked invalid on every axis for 15 to 30 ms, often as a motor
-starts or stops** (its PR 34881; cause not given). The driver holds the last gyro rate for up to
+starts or stops** (its PR 35372; cause not given). The driver holds the last gyro rate for up to
 50 ms, leaves the accel out, and reports event 184. Bench gate: starting and stopping the engines,
 props off.
 
@@ -141,6 +142,10 @@ Still open:
 | Cut-off and delay of the chip's own filter | Not in the datasheet or AN-000478. ArduPilot, from the family guide (AN-000365): 0.96 ms through the gyro path at 3.2 kHz, 0.33 ms with the filter off. With the averaging, about 1.4 ms | More delay than the gains expect; vibration within 30 Hz of 3.2 kHz gets through |
 | Interpolator left on with that filter | PX4's and ArduPilot's setting; Zephyr leaves it off, as both TDK documents describe it for an external clock or I3C sync only | A little more delay |
 | −32768 marks an invalid axis | Linux, PX4 and ArduPilot; not in the datasheet | Invalid readings would be used as real ones |
+
+Left at their reset values, though another driver sets them: the second (AUX1) interface and the I3C
+clock control, both off; the SPI edges, the fastest of the chip's settings (0.5 ns typical). If the
+bench shows SPI errors, slow the edges (`DRIVE_CONFIG0`) first.
 
 The chip's own oscillator may be 2.25 % off (±1.25 %, and ±1 % over temperature), and the attitude
 integrates a fixed step, so a full turn can be up to 8° out before the accel and mag correct it. The
