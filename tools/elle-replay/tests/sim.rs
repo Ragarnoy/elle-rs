@@ -274,3 +274,24 @@ fn vehicle_ground_test_separates_the_filters() {
         rms("madgwick-ce")
     );
 }
+
+#[test]
+fn a_simulation_never_replaces_a_flight_log() {
+    let f = sim::fly(&Config::default(), &[Segment::Straight { secs: 0.5 }]).unwrap();
+    let dir = std::env::temp_dir().join(format!("elle-replay-sim-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("LOG_0001.ulg");
+    // A new file, then the same simulation again.
+    sim::write(&path, &f).unwrap();
+    sim::write(&path, &f).unwrap();
+    // The aircraft's own log, and something that is no log at all.
+    let mut flight = f.ulog.clone();
+    let at = flight.windows(8).position(|w| w == b"ELLE-SIM").unwrap();
+    flight[at..at + 8].copy_from_slice(b"ELLE-RS1");
+    for existing in [flight, b"notes".to_vec()] {
+        std::fs::write(&path, &existing).unwrap();
+        assert!(sim::write(&path, &f).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), existing);
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}

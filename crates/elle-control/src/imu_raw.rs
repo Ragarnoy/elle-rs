@@ -85,8 +85,9 @@ pub struct Batch {
     pub data: [u8; BATCH_SAMPLES * SAMPLE_BYTES],
 }
 
-/// The mag vector fed to the AHRS changed (airframe frame, as fed; `None` =
-/// 6-DOF from here on).
+/// The mag vector fed to the AHRS (airframe frame, as fed; `None` = 6-DOF from
+/// here on). Written on change and with every [`Ctx`], so a replay that lost a
+/// change in a gap has the current vector where it resynchronises.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Mag {
     /// First sample it applies to.
@@ -233,12 +234,6 @@ impl Recorder {
         let index = self.index;
         self.index = self.index.wrapping_add(1);
 
-        let mag = mag.map(|m| [m.x, m.y, m.z]);
-        if self.last_mag != Some(mag) {
-            self.last_mag = Some(mag);
-            emit(Record::Mag(Mag { index, t_us, mag }));
-        }
-
         let (gyro, gyro_exact) = encode3(gyro, GYRO_SCALE);
         let (accel, accel_exact) = encode3(accel, ACCEL_SCALE);
         if !(gyro_exact && accel_exact) {
@@ -247,10 +242,17 @@ impl Recorder {
 
         let bias = [bias.x, bias.y, bias.z];
         let mount = quat4(mount);
-        if index.is_multiple_of(CTX_INTERVAL)
+        let ctx = index.is_multiple_of(CTX_INTERVAL)
             || self.last_bias != Some(bias)
-            || self.last_mount != Some(mount)
-        {
+            || self.last_mount != Some(mount);
+
+        let mag = mag.map(|m| [m.x, m.y, m.z]);
+        if ctx || self.last_mag != Some(mag) {
+            self.last_mag = Some(mag);
+            emit(Record::Mag(Mag { index, t_us, mag }));
+        }
+
+        if ctx {
             self.last_bias = Some(bias);
             self.last_mount = Some(mount);
             emit(Record::Ctx(Ctx {
@@ -285,12 +287,18 @@ impl Recorder {
 ///
 /// Feed everything in sample-index order, a context or mag record before the
 /// sample with its index. Output starts at the first [`Ctx`]; a gap in the
-/// sample indices stops it until the next one. From a context on, the angles
-/// equal the firmware's exactly; the filtered rates converge within tens of ms
-/// (their filter history is not recorded).
+/// sample indices stops it until the next one with a [`Mag`] at or before it
+/// from after the gap: the lost records may have held a mag change, which no
+/// context tells. Captures from before mag records came with every context wait
+/// for the next mag change, and stay unsynced if none follows (a mag that
+/// stopped or froze). From a context on, the angles equal the firmware's
+/// exactly; the filtered rates converge within tens of ms (their filter
+/// history is not recorded).
 pub struct Replayer {
     pipeline: crate::attitude::AttitudePipeline,
     mag: Option<Vector3<f32>>,
+    /// First sample `mag` is known to apply to; `None` after a gap.
+    mag_from: Option<u32>,
     next: Option<u32>,
     synced: bool,
 }
@@ -307,6 +315,7 @@ impl Replayer {
         Self {
             pipeline: AttitudePipeline::new(),
             mag: None,
+            mag_from: None,
             next: None,
             synced: false,
         }
@@ -337,8 +346,17 @@ impl Replayer {
         self.pipeline.mount = q(c.mount);
         self.pipeline.set_aid_state(c.aid_state);
         self.pipeline.set_index(c.index);
-        self.next = Some(c.index);
+        self.expect(c.index);
         self.synced = true;
+    }
+
+    /// The next event is at sample `index`: after a gap, the mag is only known
+    /// if it was recorded for that very sample.
+    fn expect(&mut self, index: u32) {
+        if self.next != Some(index) && self.mag_from != Some(index) {
+            self.mag_from = None;
+        }
+        self.next = Some(index);
     }
 
     /// Stop output until the next context: the log lost records here (a ULog
@@ -347,6 +365,7 @@ impl Replayer {
     pub fn desync(&mut self) {
         self.synced = false;
         self.next = None;
+        self.mag_from = None;
     }
 
     /// A GNSS fix the recording pipeline was given. Applied whether or not the
@@ -359,6 +378,7 @@ impl Replayer {
     /// still holds for every later sample.
     pub fn mag(&mut self, m: &Mag) {
         self.mag = m.mag.map(Vector3::from);
+        self.mag_from = Some(m.index);
     }
 
     /// Fuse one sample (raw integers); the attitude while synced.
@@ -371,6 +391,8 @@ impl Replayer {
         if self.next != Some(index) {
             self.synced = false;
         }
+        self.expect(index);
+        self.synced &= self.mag_from.is_some();
         self.next = Some(index.wrapping_add(1));
         let gyro = Vector3::from(gyro.map(|r| decode(r, GYRO_SCALE)));
         let accel = Vector3::from(accel.map(|r| decode(r, ACCEL_SCALE)));

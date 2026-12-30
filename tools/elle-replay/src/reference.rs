@@ -69,6 +69,31 @@ fn angles_of(q: &UnitQuaternion<f32>) -> [f32; 3] {
     [pitch, -roll, yaw]
 }
 
+/// Weight of a new sample in the [`STILL_LPF_HZ`] low-pass.
+fn lpf_alpha() -> f32 {
+    let rc = 1.0 / (2.0 * core::f32::consts::PI * STILL_LPF_HZ);
+    DT / (rc + DT)
+}
+
+/// How much of the turning the reference covers, in samples: `(turning,
+/// covered)`. Turning is the low-passed gyro about the up axis past
+/// [`TURN_RATE`], which needs no reference (bank does, so the share of turns it
+/// misses would not show). Every recorded sample counts, synced or not.
+#[must_use]
+pub fn turn_coverage(replay: &Replay, reference: &[Option<[f32; 3]>]) -> (u64, u64) {
+    let alpha = lpf_alpha();
+    let mut rate = 0.0;
+    let (mut turning, mut covered) = (0, 0);
+    for (inp, r) in replay.inputs.iter().zip(reference) {
+        rate += (inp.gyro.z - rate) * alpha;
+        if rate.abs() >= TURN_RATE {
+            turning += 1;
+            covered += u64::from(r.is_some());
+        }
+    }
+    (turning, covered)
+}
+
 /// The reference, aligned with `Replay::samples` (`None` where it is not
 /// established: before the first anchor, after a gap, too long after one).
 #[must_use]
@@ -76,10 +101,7 @@ pub fn build(replay: &Replay) -> Vec<Option<[f32; 3]>> {
     let anchor_n = (ANCHOR_S / DT) as usize;
     let guard_n = (ANCHOR_GUARD_S / DT) as usize;
     let max_n = (MAX_PROPAGATION_S / DT) as u32;
-    let alpha = {
-        let rc = 1.0 / (2.0 * core::f32::consts::PI * STILL_LPF_HZ);
-        DT / (rc + DT)
-    };
+    let alpha = lpf_alpha();
 
     // Pass 1: per sample, straight and level (on low-passed gyro and accel),
     // and the tilt of the low-passed accel.

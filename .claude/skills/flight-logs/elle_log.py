@@ -192,7 +192,9 @@ def cmd_timing(logs, _args):
         for lab, mk in groups:
             if mk.sum() > 5:
                 print(f"    {lab:30s} n={mk.sum():5d}  {pct(lt[mk], 50):4d} / {pct(lt[mk], 90):4d} / {pct(lt[mk], 99):4d} µs")
-        if log.has("core1_load"):
+        if log.has("core1_load") and len(log.m["core1_load"]["wakes"]) < 2:
+            print("  (one core1_load window only, and it covers boot: log too short)")
+        elif log.has("core1_load"):
             c = log.m["core1_load"]
             w = slice(1, None)  # the first window covers boot
             print("  Core 1 IMU wake-ups (1 ms deadline), per ~1 s window:")
@@ -224,7 +226,8 @@ def cmd_esc(logs, _args):
         e = log.m["engine_data"]
         _, armed, _, _ = log.status_context()
         arm_e = np.interp(e["timestamp"], log.m["system_status"]["timestamp"], armed.astype(float)) > 0.5
-        print(f"  target > 0 while disarmed: {int(((e['left_target_erpm'] > 0) & ~arm_e).sum())} samples (should be 0)")
+        left, right = (int(((e[f"{side}_target_erpm"] > 0) & ~arm_e).sum()) for side in ("left", "right"))
+        print(f"  target > 0 while disarmed: left {left}, right {right} samples (should be 0)")
         for side in ("left", "right"):
             v = e[f"{side}_voltage_mv"]
             print(f"  {side:5s}: EDT voltage {'none (EDT never arrived)' if v.max() == 0 else f'{v[v > 0].min()}-{v.max()} mV'}, "

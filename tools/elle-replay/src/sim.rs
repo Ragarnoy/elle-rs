@@ -16,8 +16,9 @@
 //! test checks the mapped truth reads back as the pitch and bank flown.
 
 use std::f64::consts::PI;
+use std::path::Path;
 
-use anyhow::Result;
+use anyhow::{Context, Result, bail};
 use elle_control::attitude::{AhrsTurnComp, AttitudePipeline};
 use elle_control::imu_raw::{ACCEL_SCALE, Before, GYRO_SCALE, Record, Recorder, decode, encode};
 use elle_ulog::{
@@ -27,6 +28,10 @@ use elle_ulog::{
 use embassy_time::Instant;
 use nalgebra::{Matrix3, Rotation3, UnitQuaternion, Vector3};
 
+use crate::ulog::ULog;
+
+/// `sys_name` of a simulated log.
+const SYS_NAME: &str = "ELLE-SIM";
 /// Standard gravity, m/s².
 pub const G: f64 = 9.806_65;
 const DT: f64 = 1e-3;
@@ -196,7 +201,7 @@ impl Log {
         let mut w = ULogWriter::new();
         let e = |e| anyhow::anyhow!("ULog writer: {e:?}");
         w.initialize(Instant::from_micros(0)).map_err(e)?;
-        w.write_definitions("ELLE-SIM", "sim", "0", "sim", 0)
+        w.write_definitions(SYS_NAME, "sim", "0", "sim", 0)
             .map_err(e)?;
         // The simulation's sensor frame is the airframe; no mag axis swap.
         w.write_info_i32("elle_mag_axes_deg", 0).map_err(e)?;
@@ -275,6 +280,22 @@ impl Log {
         };
         self.flush();
     }
+}
+
+/// Write a simulated flight to `path`. An existing file is only replaced when
+/// it is a simulation itself: the path may name a flight log by mistake.
+pub fn write(path: &Path, flight: &Flight) -> Result<()> {
+    if path.exists() {
+        let old = std::fs::read(path).with_context(|| format!("reading {}", path.display()))?;
+        let simulated = ULog::parse(&old).is_ok_and(|l| l.sys_name() == Some(SYS_NAME));
+        if !simulated {
+            bail!(
+                "{} exists and is not a simulated flight: not overwriting it",
+                path.display()
+            );
+        }
+    }
+    std::fs::write(path, &flight.ulog).with_context(|| format!("writing {}", path.display()))
 }
 
 /// Metres per 1e-7 degree of latitude (spherical, fine for a simulated field).

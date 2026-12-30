@@ -73,7 +73,10 @@ compensation state, the build's modes) every second and on change. See
 `elle_control::imu_raw::Replayer` reproduces the firmware's angles **bit for bit** from
 any context on, in every mode (tests: `crates/elle-control/tests/imu_raw.rs`). Limits:
 
-- after a gap, exact again only from the next context (≤ 1 s);
+- after a gap, exact again only from the next context (≤ 1 s); captures from before
+  the mag was recorded with every context need a mag change since the gap too: usually
+  one context more, but if the mag had stopped or frozen by then, the rest of the log
+  stays unsynced (not checked, rather than replayed with a mag that may be wrong);
 - the filtered rates are not in the context: they converge within tens of ms;
 - a lost `imu_raw_fix` record changes the GNSS aid, so the replay may drift until the
   next context resets the compensation state.
@@ -119,7 +122,10 @@ which turns without banking).
 
 In simulation the reference is within 0.03° of truth in turns, 0.12° with 2 m/s² of
 vibration and 0.03°/s of residual gyro bias, and ranks the filters exactly as truth
-does. It needs straight-and-level stretches between manoeuvres; its coverage is printed.
+does. It needs straight-and-level stretches between manoeuvres; its coverage is
+printed, of the turn time (turn rate > 6°/s) and of all samples. Turn time goes by turn
+rate over the whole recording, not by the reference's bank as the scores do, so turning
+the aircraft by hand before launch counts too and can only lower the share.
 
 ## Simulated results
 
@@ -136,7 +142,7 @@ flies turns both ways at 15°, 30° and 45°, a pull-up and two circles each way
 | **madgwick-ce** (`GnssAccel`) | 2.0 (2.5) | **2.0** (2.5) | 1.6 (1.2) | **1.6** (1.2) |
 | vqf, no compensation | 14.2 (20.7) | 14.2 (20.7) | 19.3 (18.1) | 19.3 (18.1) |
 | vqf-cc | 0.1 (0.1) | 3.5 (4.6) | 0.1 (0.1) | 4.9 (6.3) |
-| vqf-ce | 2.6 (1.7) | 2.6 (1.7) | 4.0 (3.0) | 4.0 (3.0) |
+| vqf-ce | 2.6 (1.3) | 2.6 (1.3) | 3.7 (2.1) | 3.7 (2.1) |
 
 The vehicle ground test (7.2), simulated at 7 m/s round 25°/s curves: firmware > 5° RMS
 off level, `-cc` < 1°, `-ce` < 3° (`tests/sim.rs`).

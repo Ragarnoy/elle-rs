@@ -28,7 +28,8 @@ use crate::ulog::ULog;
 pub struct Sample {
     pub index: u32,
     /// Estimated sample time, µs since boot: the batch's first-sample time
-    /// plus 1 ms per sample.
+    /// plus 1 ms per sample, but never past the next batch's (samples drained
+    /// from a FIFO backlog were read back to back).
     pub t_us: u64,
     /// The attitude while synced (firmware-exact angles); `None` before the
     /// first context and after a gap until the next one.
@@ -142,17 +143,21 @@ fn events(log: &ULog) -> Result<(Vec<Keyed>, Coverage)> {
         dropouts: log.dropouts.len(),
         ..Coverage::default()
     };
-    let mut ev = Vec::new();
+    let mut ev: Vec<Keyed> = Vec::new();
     // Each dropout marks the first imu_raw batch after it: anything lost in it
     // (a mag change, a context) applies from that batch on at the latest.
     let mut drops = log.dropout_order.iter().peekable();
-    for (r, &order) in raw.records.iter().zip(&raw.order) {
+    for (n, (r, &order)) in raw.records.iter().zip(&raw.order).enumerate() {
         let mut after_dropout = false;
         while drops.next_if(|&&d| d < order).is_some() {
             after_dropout = true;
         }
         let first = raw.u32(r, "first_index");
         let t0 = raw.u64(r, "timestamp");
+        let next_t0 = raw
+            .records
+            .get(n + 1)
+            .map_or(u64::MAX, |r| raw.u64(r, "timestamp"));
         let count = usize::from(raw.u8(r, "count")).min(BATCH_SAMPLES);
         let data = raw.blob(r, "data");
         for k in 0..count {
@@ -161,7 +166,7 @@ fn events(log: &ULog) -> Result<(Vec<Keyed>, Coverage)> {
                 first.wrapping_add(k as u32),
                 2,
                 Event::Sample {
-                    t_us: t0 + 1000 * k as u64,
+                    t_us: (t0 + 1000 * k as u64).min(next_t0),
                     gyro,
                     accel,
                     after_dropout: after_dropout && k == 0,
@@ -199,6 +204,7 @@ fn events(log: &ULog) -> Result<(Vec<Keyed>, Coverage)> {
             ev.push((ctx.index, 0, Event::Ctx(ctx)));
         }
     }
+    let (mut last_mag, mut any_mag) = (None, false);
     if let Some(m) = log.get("imu_raw_mag") {
         for r in &m.records {
             let mag = Mag {
@@ -206,9 +212,31 @@ fn events(log: &ULog) -> Result<(Vec<Keyed>, Coverage)> {
                 t_us: m.u64(r, "timestamp"),
                 mag: (m.u8(r, "valid") != 0).then(|| m.f32s(r, "mag")),
             };
-            cov.mag_changes += 1;
+            // Also repeated with every context.
+            cov.mag_changes += u64::from(last_mag != Some(mag.mag));
+            last_mag = Some(mag.mag);
+            any_mag |= mag.mag.is_some();
             ev.push((mag.index, 1, Event::Mag(mag)));
         }
+    }
+    // A log without one mag reading flew 6-DOF throughout. Older captures say
+    // so once, at the start: repeat it with each context, or the replay would
+    // wait for a mag record after every gap.
+    if !any_mag {
+        let none = |(index, _, e): &Keyed| match e {
+            Event::Ctx(Ctx { t_us, .. }) => Some((
+                *index,
+                1,
+                Event::Mag(Mag {
+                    index: *index,
+                    t_us: *t_us,
+                    mag: None,
+                }),
+            )),
+            _ => None,
+        };
+        let nones: Vec<Keyed> = ev.iter().filter_map(none).collect();
+        ev.extend(nones);
     }
     // GNSS fixes: as the pipeline received them (turn compensation builds),
     // else from gnss_data by receive time, applied from the first sample read
@@ -311,8 +339,10 @@ pub fn replay_with(log: &ULog, specs: &[variants::Spec]) -> Result<Replay> {
             }
             Event::Mag(m) => {
                 rp.mag(&m);
-                mag = m.mag.map(Vector3::from);
-                mag_new = true;
+                let fed = m.mag.map(Vector3::from);
+                // A repeat (with a context) is not a new reading.
+                mag_new |= fed != mag;
+                mag = fed;
             }
             Event::Fix(f) => {
                 rp.fix(&f);
@@ -463,20 +493,25 @@ pub fn compare(replay: &Replay) -> Vec<Comparison> {
         .collect()
 }
 
-/// How far before its log time a logged attitude can have been sampled, µs:
-/// the loop only logs an attitude younger than `IMU_MAX_AGE_MS`.
+/// How far before its timestamp a logged attitude can have been sampled, µs:
+/// older builds stamped it when logged, and the loop only logs an attitude
+/// younger than `IMU_MAX_AGE_MS`.
 const MATCH_WINDOW_US: u64 = elle_config::IMU_MAX_AGE_MS * 1000;
-/// Replayed sample times are estimates (batch time + 1 ms per sample).
-const MATCH_SLACK_US: u64 = 5_000;
+/// How far off a replayed sample's estimated time can be, µs. A batch that
+/// ends a FIFO backlog is the worst: its samples were read up to ~5 ms before
+/// their estimates, and the attitude is stamped at the wake, before the few ms
+/// the backlog took to read.
+const MATCH_SLACK_US: u64 = 1000 * BATCH_SAMPLES as u64;
 
 /// Compare the replay with every `attitude_data` the firmware logged.
 ///
-/// `attitude_data` is stamped when logged, not when sampled, so each one is
-/// matched by value: an exact (pitch, roll, yaw) among the samples of the
-/// preceding [`MATCH_WINDOW_US`]. It only counts as mismatched when the replay
-/// holds that whole window synced, with no gap in it or just after it;
-/// otherwise its source sample may be one the replay could not reproduce, and
-/// it is unchecked.
+/// `attitude_data` carries the time its sample was read, or in older builds
+/// when it was logged, and the replayed samples' times are estimates, so each
+/// one is matched by value: an exact (pitch, roll, yaw) among the samples of
+/// the preceding [`MATCH_WINDOW_US`], [`MATCH_SLACK_US`] either side. It only
+/// counts as mismatched when the replay holds that whole window synced, with
+/// no gap in it or just after it; otherwise its source sample may be one the
+/// replay could not reproduce, and it is unchecked.
 #[must_use]
 pub fn faithfulness(log: &ULog, replay: &Replay) -> Faithfulness {
     let mut out = Faithfulness::default();

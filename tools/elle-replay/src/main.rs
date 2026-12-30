@@ -33,7 +33,8 @@ struct Args {
     /// Accel gate threshold for the gated variants, g from 1 g.
     #[arg(long, default_value_t = elle_replay::variants::DEFAULT_GATE_G)]
     gate_g: f32,
-    /// Write a simulated flight to LOG first, then analyse it.
+    /// Write a simulated flight to LOG first, then analyse it. Never replaces a
+    /// file that is not a simulation.
     #[arg(long)]
     simulate: bool,
     /// Simulated wind towards north, m/s.
@@ -87,6 +88,12 @@ fn print_report(r: &Report) {
     if r.truncated {
         println!("  file ends inside a record (power cut?): read up to there");
     }
+    if r.damaged > 0 {
+        println!(
+            "  {} damaged stretch(es) skipped (SD write error?), each handled as a dropout",
+            r.damaged
+        );
+    }
     let c = &r.coverage;
     println!(
         "  samples {} ({:.1} s), synced {} ({:.1}%), gaps {} ({} samples lost), ULog dropouts {} ({} broke sync)",
@@ -101,9 +108,24 @@ fn print_report(r: &Report) {
         "  attitude_data: {} exact, {} mismatched, {} not checked (source sample may be unsynced or lost)",
         f.exact, f.mismatched, f.unchecked
     );
+    if let Some(m) = &r.mag_axes {
+        println!(
+            "  mag axes: log fed at {}°{}, what-if at {}°",
+            m.logged_deg.unwrap_or(0),
+            if m.logged_deg.is_none() {
+                " (no elle_mag_axes_deg entry: older log)"
+            } else {
+                ""
+            },
+            m.what_if_deg
+        );
+    }
     if let Some(cmp) = &r.comparison {
         println!(
-            "\n  gyro reference: covers {:.0}% of the samples (needs straight-and-level stretches of {} s between manoeuvres)",
+            "\n  gyro reference: covers {} of the turn time ({:.1} s turning), {:.0}% of all samples (needs straight-and-level stretches of {} s between manoeuvres)",
+            cmp.turn_coverage_pct
+                .map_or("none".into(), |p| format!("{p:.0}%")),
+            cmp.turn_seconds,
             cmp.reference_coverage_pct,
             reference::ANCHOR_S
         );
@@ -148,8 +170,7 @@ fn main() -> Result<()> {
             ..sim::Config::default()
         };
         let flight = sim::fly(&cfg, &sim::standard_profile())?;
-        std::fs::write(&args.log, &flight.ulog)
-            .with_context(|| format!("writing {}", args.log.display()))?;
+        sim::write(&args.log, &flight)?;
         if !args.json {
             println!("simulated flight written to {}", args.log.display());
         }

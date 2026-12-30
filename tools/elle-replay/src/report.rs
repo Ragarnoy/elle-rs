@@ -113,8 +113,14 @@ impl From<&Score> for ScoreRow {
 /// The filter comparison (`compare`).
 #[derive(Clone, Debug, Serialize)]
 pub struct Comparison {
-    /// Share of samples the gyro reference covers, %.
+    /// Share of all samples the gyro reference covers, %: mostly straight
+    /// flight and time on the ground.
     pub reference_coverage_pct: f64,
+    /// Time spent turning (`reference::turn_coverage`), s, and the share of it
+    /// the reference covers, %: the coverage TEST_PLAN 7.3 asks for. `None`
+    /// without a turn.
+    pub turn_seconds: f64,
+    pub turn_coverage_pct: Option<f64>,
     /// Against the gyro reference, in turns.
     pub vs_reference: Vec<ScoreRow>,
     /// Against the simulated truth (simulations only).
@@ -136,14 +142,27 @@ pub struct DiffRow {
     pub max_deg: [f32; 3],
 }
 
+/// The mag axis what-if (`mag_axes_deg`), which is relative to the log.
+#[derive(Clone, Debug, Serialize)]
+pub struct MagAxes {
+    /// What the log was fed with, degrees (`elle_mag_axes_deg`; `None`: a log
+    /// from before the entry, fed at 0°).
+    pub logged_deg: Option<i32>,
+    /// What the what-if row ran, from the chip's own axes, degrees (0..360).
+    pub what_if_deg: f32,
+}
+
 #[derive(Clone, Debug, Serialize)]
 pub struct Report {
     pub log: String,
     /// The file ends inside a record (power cut).
     pub truncated: bool,
+    /// Damaged stretches skipped inside the file, each handled as a dropout.
+    pub damaged: usize,
     pub coverage: CoverageReport,
     pub faithfulness: FaithfulnessReport,
     pub comparison: Option<Comparison>,
+    pub mag_axes: Option<MagAxes>,
     /// Why the replay cannot be trusted, if it cannot.
     pub problems: Vec<String>,
 }
@@ -196,6 +215,7 @@ pub fn analyse(
         };
         let refr = reference::build(&replay);
         let covered = refr.iter().filter(|r| r.is_some()).count();
+        let (turning, turn_covered) = reference::turn_coverage(&replay, &refr);
         let rows = |s: Vec<Score>| s.iter().map(ScoreRow::from).collect::<Vec<_>>();
         let truth_angles: Option<Vec<Option<[f32; 3]>>> = truth.map(|t| {
             replay
@@ -209,6 +229,9 @@ pub fn analyse(
         });
         Comparison {
             reference_coverage_pct: 100.0 * covered as f64 / refr.len().max(1) as f64,
+            turn_seconds: turning as f64 / 1000.0,
+            turn_coverage_pct: (turning > 0)
+                .then_some(100.0 * turn_covered as f64 / turning as f64),
             vs_reference: rows(reference::score_all_by(&replay, &refr, select)),
             vs_truth: truth_angles
                 .as_ref()
@@ -248,9 +271,14 @@ pub fn analyse(
     let report = Report {
         log: name.to_string(),
         truncated: log.truncated,
+        damaged: log.damaged,
         coverage: (&replay.coverage).into(),
         faithfulness: (&f).into(),
         comparison,
+        mag_axes: opts.mag_axes_deg.map(|deg| MagAxes {
+            logged_deg: log.mag_axes_deg(),
+            what_if_deg: (log.mag_axes_deg().unwrap_or(0) as f32 + deg).rem_euclid(360.0),
+        }),
         problems,
     };
     Ok((report, replay))

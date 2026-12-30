@@ -17,6 +17,8 @@ const GAP: std::ops::Range<u32> = 2210..3090;
 /// The control loop logs the newest attitude every 5 ms, ~2 ms after it was sampled.
 const LOG_EVERY: u32 = 5;
 const LOG_DELAY_US: u64 = 2_000;
+/// Reading and fusing one sample of a FIFO backlog.
+const READ_US: u64 = 80;
 
 /// A deterministic IMU stream as the driver produces it (integers × scale).
 fn imu(i: u32) -> ((f32, f32, f32), (f32, f32, f32)) {
@@ -43,7 +45,38 @@ struct Flown {
     logged: Vec<u32>,
 }
 
+/// What a test changes about the synthetic flight.
+struct Opts {
+    corrupt_one: bool,
+    /// The mag in the sensor frame at each sample.
+    mag: fn(u32) -> Option<Vector3<f32>>,
+    /// Records that never reach the file (a full queue).
+    lost: fn(&Record) -> bool,
+    /// Core 1 stalls from this sample on, for this many: they wait in the FIFO
+    /// and are read back to back in one wake.
+    backlog: std::ops::Range<u32>,
+}
+
+impl Default for Opts {
+    fn default() -> Self {
+        Self {
+            corrupt_one: false,
+            // The mag drops out during the gap and comes back after it.
+            mag: |i| (!(2500..3500).contains(&i)).then(|| Vector3::new(0.2, 0.05, -0.4)),
+            lost: |r| matches!(r, Record::Batch(b) if GAP.contains(&b.first_index)),
+            backlog: 0..0,
+        }
+    }
+}
+
 fn fly(corrupt_one: bool) -> Flown {
+    fly_with(&Opts {
+        corrupt_one,
+        ..Opts::default()
+    })
+}
+
+fn fly_with(opts: &Opts) -> Flown {
     let mut w = ULogWriter::new();
     let mut out = Vec::new();
     let mut flush = |w: &mut ULogWriter| {
@@ -62,6 +95,7 @@ fn fly(corrupt_one: bool) -> Flown {
     let mut p = AttitudePipeline::new();
     let mut rec = Recorder::new();
     let mut logged = Vec::new();
+    let mut read_us = 0;
     for i in 0..SAMPLES {
         if i == 700 {
             p.gyro_bias = Vector3::new(0.002, -0.001, 0.0005);
@@ -69,9 +103,7 @@ fn fly(corrupt_one: bool) -> Flown {
         if i == 1500 {
             p.mount = UnitQuaternion::from_euler_angles(0.02, -0.01, 0.0);
         }
-        // The mag drops out during the gap and comes back after it.
-        let mag =
-            (!(2500..3500).contains(&i)).then(|| p.mag_to_airframe(Vector3::new(0.2, 0.05, -0.4)));
+        let mag = (opts.mag)(i).map(|m| p.mag_to_airframe(m));
         let (g, a) = imu(i);
         let before = Before::of(&p);
         let att = p.fuse(
@@ -79,14 +111,25 @@ fn fly(corrupt_one: bool) -> Flown {
             Vector3::new(a.0, a.1, a.2),
             mag.as_ref(),
         );
-        let t_us = 100_000 + u64::from(i) * 1000;
+        // When the task woke for the sample, and when it had read it.
+        let backlog = opts.backlog.contains(&i);
+        let wake = if backlog { opts.backlog.end - 1 } else { i };
+        let wake_us = 100_000 + u64::from(wake) * 1000;
+        let t_us = if opts.backlog.is_empty() {
+            wake_us
+        } else {
+            wake_us.max(read_us) + READ_US
+        };
+        read_us = t_us;
         let mut records = Vec::new();
         rec.sample(t_us, g, a, 30.0, mag.as_ref(), &before, &p, |r| {
-            records.push(r);
+            if !(opts.lost)(&r) {
+                records.push(r);
+            }
         });
         for r in records {
             match r {
-                Record::Batch(b) if !GAP.contains(&b.first_index) => w
+                Record::Batch(b) => w
                     .write_imu_raw(
                         raw_id,
                         &ImuRawMessage {
@@ -98,7 +141,7 @@ fn fly(corrupt_one: bool) -> Flown {
                         },
                     )
                     .unwrap(),
-                Record::Batch(_) | Record::Fix(_) => {}
+                Record::Fix(_) => {}
                 Record::Mag(m) => w
                     .write_imu_raw_mag(
                         mag_id,
@@ -128,8 +171,10 @@ fn fly(corrupt_one: bool) -> Flown {
                     .unwrap(),
             }
         }
-        if i % LOG_EVERY == 0 {
-            let roll = if corrupt_one && i == 5000 {
+        // Only a wake's last sample is published.
+        let published = !backlog || i == wake;
+        if published && (i % LOG_EVERY == 0 || backlog) {
+            let roll = if opts.corrupt_one && i == 5000 {
                 att.roll + 1e-6
             } else {
                 att.roll
@@ -137,7 +182,11 @@ fn fly(corrupt_one: bool) -> Flown {
             w.write_attitude(
                 att_id,
                 &AttitudeMessage::new(
-                    Instant::from_micros(t_us + LOG_DELAY_US),
+                    Instant::from_micros(if opts.backlog.is_empty() {
+                        t_us + LOG_DELAY_US
+                    } else {
+                        wake_us
+                    }),
                     att.pitch,
                     roll,
                     att.yaw,
@@ -231,4 +280,131 @@ fn a_tight_gate_skips_the_accelerometer() {
     for c in elle_replay::compare(&replay) {
         assert!(c.gated_share > 0.1, "{c:?}");
     }
+}
+
+#[test]
+fn a_fifo_backlog_is_no_mismatch() {
+    // Any backlog length up to IMU_MAX_DRAIN, ending anywhere in a batch.
+    for n in [6, 8, 10, 15, 20, elle_config::IMU_MAX_DRAIN] {
+        for start in 1200..1210 {
+            let flown = fly_with(&Opts {
+                backlog: start..start + n,
+                lost: |_| false,
+                ..Opts::default()
+            });
+            let log = ULog::parse(&flown.ulog).unwrap();
+            let replay = elle_replay::replay(&log).unwrap();
+            assert!(replay.samples.is_sorted_by_key(|s| s.t_us));
+            let f = elle_replay::faithfulness(&log, &replay);
+            assert_eq!(f.mismatched, 0, "{n} from {start}: {f:?}");
+            assert!(f.exact >= flown.logged.len() as u64 - 2, "{f:?}");
+        }
+    }
+}
+
+/// Batches lost from 2920 on, for 50 samples.
+fn in_short_gap(r: &Record) -> bool {
+    matches!(r, Record::Batch(b) if (2920..2970).contains(&b.first_index))
+}
+
+/// A 10 Hz mag that changes with every reading.
+fn live_mag(i: u32) -> Option<Vector3<f32>> {
+    let t = (i.saturating_sub(50) / 100) as f32;
+    Some(Vector3::new(0.2 + 0.05 * (0.7 * t).sin(), 0.05, -0.4))
+}
+
+#[test]
+fn a_mag_change_lost_in_a_gap_is_no_mismatch() {
+    // The change at 2950 is lost with the batches around it; the next context
+    // (3000) comes before the next change (3050).
+    let lost = |r: &Record| in_short_gap(r) || matches!(r, Record::Mag(m) if m.index == 2950);
+    // Older captures: no mag record with the context.
+    let lost_old = |r: &Record| {
+        in_short_gap(r)
+            || matches!(r, Record::Mag(m) if m.index == 2950
+                || (m.index.is_multiple_of(1000) && m.index > 0))
+    };
+    for (lost, resume) in [(lost as fn(&Record) -> bool, 3000), (lost_old, 4000)] {
+        let flown = fly_with(&Opts {
+            mag: live_mag,
+            lost,
+            ..Opts::default()
+        });
+        let log = ULog::parse(&flown.ulog).unwrap();
+        let replay = elle_replay::replay(&log).unwrap();
+        let f = elle_replay::faithfulness(&log, &replay);
+        assert_eq!(f.mismatched, 0, "{f:?}");
+        assert!(f.ok());
+        assert_eq!(replay.coverage.synced, u64::from(2920 + SAMPLES - resume));
+    }
+}
+
+#[test]
+fn an_older_log_without_a_mag_resyncs_after_a_gap() {
+    // It says "no mag" once, at the start, and never again.
+    let flown = fly_with(&Opts {
+        mag: |_| None,
+        lost: |r| in_short_gap(r) || matches!(r, Record::Mag(m) if m.index > 0),
+        ..Opts::default()
+    });
+    let log = ULog::parse(&flown.ulog).unwrap();
+    let replay = elle_replay::replay(&log).unwrap();
+    assert!(elle_replay::faithfulness(&log, &replay).ok());
+    assert_eq!(replay.coverage.synced, u64::from(2920 + SAMPLES - 3000));
+    assert_eq!(replay.coverage.mag_changes, 1);
+}
+
+#[test]
+fn a_damaged_mag_record_breaks_sync() {
+    // The mag changes at 2956, between the batches at 2950 and 2960: that
+    // record is damaged, and the attitude before it goes with it, but no
+    // batch, so the sample indices run on without a break.
+    let flown = fly_with(&Opts {
+        mag: |i| Some(Vector3::new(if i < 2956 { 0.2 } else { 0.1 }, 0.05, -0.4)),
+        lost: |_| false,
+        ..Opts::default()
+    });
+    let mut data = flown.ulog.clone();
+    let (index, t_us) = (2956u32, 100_000 + 2956 * 1000u64);
+    let key = [&t_us.to_le_bytes()[..], &index.to_le_bytes()].concat();
+    let at = data.windows(key.len()).position(|w| w == key).unwrap();
+    // From the record's size on: size (2), type (1) and id (2) come first.
+    data[at - 5..at + key.len()].fill(0xff);
+
+    let log = ULog::parse(&data).unwrap();
+    assert_eq!((log.damaged, log.truncated), (1, false));
+    let replay = elle_replay::replay(&log).unwrap();
+    let c = &replay.coverage;
+    assert_eq!((c.gaps, c.dropout_breaks), (0, 1));
+    // Out of sync from the batch after the damage to the next context.
+    assert_eq!(c.synced, u64::from(SAMPLES - (3000 - 2950)));
+    let f = elle_replay::faithfulness(&log, &replay);
+    assert!(f.ok(), "{f:?}");
+}
+
+#[test]
+fn a_repeated_mag_record_is_no_new_reading() {
+    // `live_mag` changes at 50, 150, ...; the records at the contexts repeat
+    // it, but for the one at 1500, where the mount changes the vector as fed.
+    let without_repeats = |r: &Record| matches!(r, Record::Mag(m) if [700, 1000, 2000, 3000, 4000, 5000].contains(&m.index));
+    let mut specs = elle_replay::variants::default_specs();
+    specs.retain(|s| s.name == "vqf");
+    let run = |lost: fn(&Record) -> bool| {
+        let flown = fly_with(&Opts {
+            mag: live_mag,
+            lost,
+            ..Opts::default()
+        });
+        let log = ULog::parse(&flown.ulog).unwrap();
+        let records = log.get("imu_raw_mag").unwrap().records.len() as u64;
+        let replay = elle_replay::replay_with(&log, &specs).unwrap();
+        (records, replay)
+    };
+    let (records, with) = run(|_| false);
+    let (changes, without) = run(without_repeats);
+    assert_eq!(records, changes + 6);
+    assert_eq!(with.coverage.mag_changes, changes);
+    assert_eq!(without.coverage.mag_changes, changes);
+    // VQF only takes new readings, so it runs the same on both.
+    assert!(with.tracks[0].angles == without.tracks[0].angles);
 }

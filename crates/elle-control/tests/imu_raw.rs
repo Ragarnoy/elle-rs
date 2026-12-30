@@ -4,7 +4,7 @@
 
 use elle_control::attitude::{AhrsTurnComp, Attitude, AttitudePipeline};
 use elle_control::imu_raw::{
-    ACCEL_SCALE, BATCH_SAMPLES, Before, CTX_INTERVAL, GYRO_SCALE, Record, Recorder, Replayer,
+    ACCEL_SCALE, BATCH_SAMPLES, Before, CTX_INTERVAL, GYRO_SCALE, Mag, Record, Recorder, Replayer,
     SAMPLE_BYTES, decode, encode, pack, unpack,
 };
 use nalgebra::{UnitQuaternion, Vector3};
@@ -136,8 +136,18 @@ fn records_arrive_in_batches_with_context() {
             _ => None,
         })
         .collect();
-    // The new mount at 1500 changes the vector as fed, so it is recorded again.
-    assert_eq!(mags, vec![(0, false), (300, true), (1500, true)]);
+    // On change (300), and with every context.
+    assert_eq!(
+        mags,
+        vec![
+            (0, false),
+            (300, true),
+            (700, true),
+            (1000, true),
+            (1500, true),
+            (2000, true)
+        ]
+    );
 
     let Some(Record::Ctx(last)) = records.iter().rev().find(|r| matches!(r, Record::Ctx(_))) else {
         unreachable!()
@@ -228,6 +238,42 @@ fn replay_resumes_exactly_after_a_gap() {
             "sample {index}"
         );
     }
+}
+
+#[test]
+fn a_mag_change_lost_in_a_gap_never_replays_as_exact() {
+    // The mag drops at 2600; that record and the batches around it are lost.
+    let (flown, mut records) = fly(4500);
+    records.retain(|r| match r {
+        Record::Batch(b) => !(2590..2650).contains(&b.first_index),
+        Record::Mag(m) => m.index != 2600,
+        _ => true,
+    });
+    let check = |records: &[Record], resume: u32| {
+        let after: Vec<_> = replay(records, 2600);
+        assert_eq!(after.len() as u32, 4500 - resume);
+        for (index, att) in after {
+            let f = flown[index as usize];
+            assert_eq!(
+                (att.pitch, att.roll, att.yaw),
+                (f.pitch, f.roll, f.yaw),
+                "sample {index}"
+            );
+        }
+    };
+    // Exact from the next context, which comes with the current mag (none).
+    check(&records, 3000);
+    // A capture from before mag records came with every context says nothing
+    // about the mag after the gap until its next change (added here at 3500):
+    // no context before it can be trusted.
+    records.retain(|r| !matches!(r, Record::Mag(m) if m.index > 2600));
+    assert_eq!(replay(&records, 2600), []);
+    records.push(Record::Mag(Mag {
+        index: 3500,
+        t_us: 3_500_000,
+        mag: None,
+    }));
+    check(&records, 4000);
 }
 
 #[test]

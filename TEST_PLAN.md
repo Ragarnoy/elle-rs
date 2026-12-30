@@ -762,7 +762,7 @@ manoeuvre (the reference anchors there): 20 s straight both ways; steady turns a
 | # | Check | Expected | Log | Pass |
 |---|-------|----------|-----|------|
 | 1 | `$R LOG --compare` | `OK`; no gaps (or few), `roundtrip_errors` 0 | | [ ] |
-| 2 | Reference coverage | ≥ 50 % of the turn time scored | | [ ] |
+| 2 | "gyro reference: covers N% of the turn time" (not the share of all samples after it). Turning the aircraft by hand before launch counts too and can pull it down: see where the turning was (`--csv`) before rejecting a flight | ≥ 50 % | | [ ] |
 | 3 | Firmware row | Record its roll/pitch RMS in turns and the per-direction mean: this is the size of the problem on the real aircraft (simulated: ~5–7°) | | [ ] |
 
 ### 7.4 Decision
