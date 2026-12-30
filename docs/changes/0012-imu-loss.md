@@ -204,10 +204,14 @@ the arming diagram and a new IMU state diagram.
     of its writes and erases before it yields, and `AttitudeTrust` subtracts it.
   - The limit used is never below `ATTITUDE_HOLD_MAX_MS`, so `IMU_MISSING_MAX_MS` = 0 means:
     once the hold has run out, no return.
-  - `support::validate_attitude`, which both loops already use, returns `None` while the
-    attitude is not trusted. The law, autotune guard and heading hold then behave as with no
-    IMU, and no control law changes. The loops' per-tick "stale" event (80) must not fire
-    for this case.
+  - Both loops then keep **two values**. `valid_attitude` stays what it is, fresh by
+    `support::validate_attitude`: for ULog and the navigator. The new `control_attitude` is
+    the same, or `None` while not trusted: for `fc.update`, the autotune guard and update,
+    and engaging heading hold. The law behaves as with no IMU and doesn't change. One value
+    for both would drop `attitude_data` from the log and the attitude from `nav` just when
+    they are wanted. CRSF gets its attitude straight from Core 1 and is not affected.
+  - The loops' per-tick "stale" event (80) keeps testing `valid_attitude`, so an attitude
+    that is fresh but not trusted doesn't repeat it.
 - The red pattern of step 1 also shows while disarmed whenever `attitude_trusted` is false,
   with a healthy IMU too. Red then always means "Stabilized will not stabilise". There is no
   other remedy than a power cycle, and OPERATIONS.md says so: never launch on red.
@@ -453,7 +457,7 @@ surfaces follow the sticks directly and motors follow the throttle.
 | 2c | 2 | `hang`, then `panic`, armed, 5 min each | As 2a. Each needs a power cycle afterwards |
 | 2d | 2 | During 2c, disarmed, both calibrations stored: `mag cal clear`, `level cal clear`, `ulog erase`; eagle also `savepid`, `clearpid` (the dart ignores both, `IGNORE_PID_FLASH`) | 112, 155, 61; eagle 101 twice. Never 114, 156 or 34. `mag cal` and `level cal` still show the calibration, and it loads (115, 157) after the power cycle. Loop keeps running, no reset |
 | 2e | 2 | `hang0` | Reset within ~0.5 s: the watchdog still works |
-| 2f | 2 | Armed, Stabilized: `silent` for 5 s, then clear; disarm, re-arm | 83, 80, 70, then 71 and 76. The attitude on the radio moves again, surfaces **stay on the sticks**, also after the re-arm. Red flash while disarmed although the IMU is fine, `NOATT`. A power cycle clears both |
+| 2f | 2 | Armed, Stabilized: `silent` for 5 s, then clear; disarm, re-arm | 83, 80, 70, then 71 and 76. The attitude on the radio moves again, surfaces **stay on the sticks**, also after the re-arm. Red flash while disarmed although the IMU is fine, `NOATT`. A power cycle clears both. ULog `attitude_data` and `nav` go on after the gap, `controller` shows no attitude control |
 | 2g | 2 | Armed: `silent` for 60 ms; again after 15 s; then twice within 5 s | Stabilized returns each time until the last, which gives 76 |
 | 2h | 2 | Armed once, disarmed: a mag cal save, both cal clears, 10 times | No 76: a flash pause is not a loss |
 | 3a | 3 | Armed, Stabilized, airframe held banked: `zero` | Sticks within 20 ms, 42 at ≤ 1/s, no deflection held against the bank |
