@@ -17,6 +17,8 @@ const GAP: std::ops::Range<u32> = 2210..3090;
 /// The control loop logs the newest attitude every 5 ms, ~2 ms after it was sampled.
 const LOG_EVERY: u32 = 5;
 const LOG_DELAY_US: u64 = 2_000;
+/// Reading and fusing one sample of a FIFO backlog.
+const READ_US: u64 = 80;
 
 /// A deterministic IMU stream as the driver produces it (integers × scale).
 fn imu(i: u32) -> ((f32, f32, f32), (f32, f32, f32)) {
@@ -50,6 +52,9 @@ struct Opts {
     mag: fn(u32) -> Option<Vector3<f32>>,
     /// Records that never reach the file (a full queue).
     lost: fn(&Record) -> bool,
+    /// Core 1 stalls from this sample on, for this many: they wait in the FIFO
+    /// and are read back to back in one wake.
+    backlog: std::ops::Range<u32>,
 }
 
 impl Default for Opts {
@@ -59,6 +64,7 @@ impl Default for Opts {
             // The mag drops out during the gap and comes back after it.
             mag: |i| (!(2500..3500).contains(&i)).then(|| Vector3::new(0.2, 0.05, -0.4)),
             lost: |r| matches!(r, Record::Batch(b) if GAP.contains(&b.first_index)),
+            backlog: 0..0,
         }
     }
 }
@@ -89,6 +95,7 @@ fn fly_with(opts: &Opts) -> Flown {
     let mut p = AttitudePipeline::new();
     let mut rec = Recorder::new();
     let mut logged = Vec::new();
+    let mut read_us = 0;
     for i in 0..SAMPLES {
         if i == 700 {
             p.gyro_bias = Vector3::new(0.002, -0.001, 0.0005);
@@ -104,7 +111,16 @@ fn fly_with(opts: &Opts) -> Flown {
             Vector3::new(a.0, a.1, a.2),
             mag.as_ref(),
         );
-        let t_us = 100_000 + u64::from(i) * 1000;
+        // When the task woke for the sample, and when it had read it.
+        let backlog = opts.backlog.contains(&i);
+        let wake = if backlog { opts.backlog.end - 1 } else { i };
+        let wake_us = 100_000 + u64::from(wake) * 1000;
+        let t_us = if opts.backlog.is_empty() {
+            wake_us
+        } else {
+            wake_us.max(read_us) + READ_US
+        };
+        read_us = t_us;
         let mut records = Vec::new();
         rec.sample(t_us, g, a, 30.0, mag.as_ref(), &before, &p, |r| {
             if !(opts.lost)(&r) {
@@ -155,7 +171,9 @@ fn fly_with(opts: &Opts) -> Flown {
                     .unwrap(),
             }
         }
-        if i % LOG_EVERY == 0 {
+        // Only a wake's last sample is published.
+        let published = !backlog || i == wake;
+        if published && (i % LOG_EVERY == 0 || backlog) {
             let roll = if opts.corrupt_one && i == 5000 {
                 att.roll + 1e-6
             } else {
@@ -164,7 +182,11 @@ fn fly_with(opts: &Opts) -> Flown {
             w.write_attitude(
                 att_id,
                 &AttitudeMessage::new(
-                    Instant::from_micros(t_us + LOG_DELAY_US),
+                    Instant::from_micros(if opts.backlog.is_empty() {
+                        t_us + LOG_DELAY_US
+                    } else {
+                        wake_us
+                    }),
                     att.pitch,
                     roll,
                     att.yaw,
@@ -257,6 +279,26 @@ fn a_tight_gate_skips_the_accelerometer() {
     let replay = elle_replay::replay_with(&log, &specs).unwrap();
     for c in elle_replay::compare(&replay) {
         assert!(c.gated_share > 0.1, "{c:?}");
+    }
+}
+
+#[test]
+fn a_fifo_backlog_is_no_mismatch() {
+    // Any backlog length up to IMU_MAX_DRAIN, ending anywhere in a batch.
+    for n in [6, 8, 10, 15, 20, elle_config::IMU_MAX_DRAIN] {
+        for start in 1200..1210 {
+            let flown = fly_with(&Opts {
+                backlog: start..start + n,
+                lost: |_| false,
+                ..Opts::default()
+            });
+            let log = ULog::parse(&flown.ulog).unwrap();
+            let replay = elle_replay::replay(&log).unwrap();
+            assert!(replay.samples.is_sorted_by_key(|s| s.t_us));
+            let f = elle_replay::faithfulness(&log, &replay);
+            assert_eq!(f.mismatched, 0, "{n} from {start}: {f:?}");
+            assert!(f.exact >= flown.logged.len() as u64 - 2, "{f:?}");
+        }
     }
 }
 
