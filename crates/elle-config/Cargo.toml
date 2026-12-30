@@ -3,10 +3,6 @@ name = "elle-config"
 version.workspace = true
 edition.workspace = true
 
-[dependencies]
-defmt = { workspace = true }
-heapless = { workspace = true }
-
 [features]
 platform-dart = []
 # Raw IMU capture builds: slower attitude_data, deeper ULog queue.

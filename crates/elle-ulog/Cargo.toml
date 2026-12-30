@@ -8,9 +8,6 @@ edition.workspace = true
 heapless.workspace = true
 embassy-time.workspace = true
 
-# Serialization
-postcard.workspace = true
-
 # Utilities
 defmt.workspace = true
 
