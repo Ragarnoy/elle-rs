@@ -60,11 +60,16 @@ is the ordered bench session that covers them before the next flight.
 - Gyro bias measured (`IMU_STATUS.calibrated`) — refuse to arm on an unmeasured bias.
 - ESC arming complete: gate on an `ESCS_READY` flag set after the 2 s MotorStop burst.
 - A specific error code per failed check (RPC `ArmEndpoint` already returns `error_code`), for both gesture and RPC arming.
-- Not EDT voltage (reads high, 0 before the first frame) — handle that as a runtime failsafe.
+- Not EDT voltage (reads high, 0 before the first frame) — handle that as a runtime warning (2).
 
-**2. Low battery failsafe (~1 h)**
+**2. Low battery warning (~1 h)**
 - Voltage thresholds in `elle-config` (per cell or absolute), from EDT voltage in `ENGINE_CACHE`.
-- Warning (LED + event) at the first threshold, failsafe at the critical one.
+- Warn only (LED, event, CRSF flight-mode text), at a first and at a critical threshold.
+  **Never the failsafe, never a disarm or an engine cut in the air:** the failsafe stops
+  the engines and centres the surfaces, and a voltage sag in a full-throttle climb would
+  trigger it at low height.
+- Filter the voltage and hold the warning off for a few seconds; ignore 0 (no EDT frame
+  yet). EDT reads high, so set the thresholds from a bench comparison.
 
 **3. LED coverage (~30 min)**
 - Autotune active, ULog recording and low battery have no LED pattern yet.
