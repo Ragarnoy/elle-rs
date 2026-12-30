@@ -13,11 +13,12 @@
 [`OPERATIONS.md`](../OPERATIONS.md#event-codes) (event 80) says that when the IMU stops,
 "attitude control falls back to the sticks until the IMU returns". It does, for about
 2.5 s. Then the flight controller resets itself, and if the IMU is really dead the next
-boot never gives control back. Four audit findings make up the chain:
+boot never gives control back. Four audit findings make up the chain (severities as
+verified, not as first reported):
 
 | Finding | What the code does |
 |---------|--------------------|
-| **F181** (critical) | `FlightController::supervisor_check` feeds the watchdog only while Core 1 is "healthy". The heartbeat is sent only after a fused sample (`imu/driver.rs`), so a silent IMU, a lost INT1 line and a hung Core 1 all look the same. No heartbeat for `CORE1_HEALTH_TIMEOUT_MS` (2000) → no feed → `WATCHDOG_TIMEOUT_MS` (500) → reset. |
+| **F181** (high) | `FlightController::supervisor_check` feeds the watchdog only while Core 1 is "healthy". The heartbeat is sent only after a fused sample (`imu/driver.rs`), so a silent IMU, a lost INT1 line and a hung Core 1 all look the same. No heartbeat for `CORE1_HEALTH_TIMEOUT_MS` (2000) → no feed → `WATCHDOG_TIMEOUT_MS` (500) → reset. |
 | **F182** (high) | `imu_task` tries `initialize()` once and panics Core 1 if it fails. `boot::run` then polls `IMU_STATUS.initialized` for ever, before the watchdog is installed and before any control loop exists. Elevons stay centred, engines get `MotorStop`, the receiver is never acted on. The LED keeps the normal slow blue blink. |
 | **F196** (medium) | An all-zero SPI burst (MISO low) parses as a valid packet with `accel: None, gyro: None`. `fuse_sample` turns both into zeros, the quaternion stops moving, and it is published as fresh with a heartbeat. In Stabilized the PID holds a deflection against a frozen angle. No event. |
 | **F197** (medium) | The INT1 wait has no timeout and the ICM-42686 is initialised once per boot. An IMU that resets itself never comes back. The driver's error handling (10 errors, stale marker, 1 s back-off) can't run: `embassy-rp`'s SPI error type is empty, so the only error `read_sample` returns is `FifoOverflow`, which has its own arm that neither counts nor rate-limits its event. |
@@ -219,8 +220,9 @@ the arming diagram and a new IMU state diagram.
   zero on all three axes. A live 20-bit accelerometer does not produce that: 1 LSB is
   61 µg, well under its noise.
 - A rejected sample is not fused, published, recorded or counted as a heartbeat. The check
-  comes before the gyro-bias estimator and the level cal, which today would both take
-  zeros for a perfectly still board.
+  comes before the level cal, which today averages the zeros in: a few pull nothing off
+  level, an all-zero run ends as "tilted" (153), which sends the operator looking for the
+  wrong fault. The gyro-bias estimator already skips a sample without gyro data.
 - Each rejected sample adds 1 ms to the missing time of step 2, unless it lies in a gap
   that counts in full anyway. This is for the likeliest bad joint, one that comes and
   goes: the AHRS integrates 1 ms per **fused** sample, so with every second sample empty
