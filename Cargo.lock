@@ -423,6 +423,7 @@ dependencies = [
  "embedded-hal-async",
  "embedded-hal-mock",
  "libm",
+ "tokio",
  "uom",
 ]
 
@@ -2701,6 +2702,7 @@ dependencies = [
  "defmt 1.2.0",
  "embedded-hal 1.0.0",
  "embedded-hal-async",
+ "embedded-hal-mock",
 ]
 
 [[package]]

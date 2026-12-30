@@ -117,8 +117,14 @@ eRPM. Dart: `MAX_RPM` (`MAX_ERPM` is derived from it; check its trailing
 new data. Any history they carry (prop, date, pack voltage, why the ceiling sits
 where it does) must describe the sweep you just ran.
 
-Dart only: `crates/elle-control/tests/governor_step_response.rs` hardcodes
-`MAX_ERPM` "matching `MAX_ERPM` for the dart". Update it too.
+In `crates/elle-control/tests/governor_step_response.rs`, replace this platform's
+`ENGINES` plant curves and their doc comment with the new sweep, one curve per
+engine (the eagle has two, never averaged). Each row is that engine's own sweep
+RPM × 7: the numbers inside `avg(left,right)` in the parsed table's comments, or the
+dart's eRPM. In the last row keep each engine's measured eRPM at the ceiling, not the
+`MAX_ERPM` pin. The tests take `MAX_ERPM` and `GOVERNOR_DSHOT_MAX` from
+`elle-config`, but a plant left at the old curve checks the governor against an engine
+that is no longer fitted.
 
 ## 5. Verify
 
@@ -129,8 +135,8 @@ cargo test -p elle-control --target x86_64-unknown-linux-gnu --features platform
 cargo test -p elle-control --target x86_64-unknown-linux-gnu
 ```
 
-CI runs the same `elle-control` tests for both platforms, so a stale test plant fails
-the PR.
+CI runs the same `elle-control` tests for both platforms, so a stale test plant can fail
+the PR, but it can also pass: update it with the table, not when a test complains.
 
 If a governor test fails, work out whether the test's plant model assumed the old
 curve before touching the test. Don't loosen a test just to make it pass.

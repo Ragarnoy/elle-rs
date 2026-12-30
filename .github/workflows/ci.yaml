@@ -40,7 +40,7 @@ jobs:
           key: ${{ matrix.airframe }}-${{ matrix.variant }}
       - name: Build
         working-directory: crates/elle-${{ matrix.airframe }}
-        run: cargo build --release ${{ matrix.features }}
+        run: cargo build --locked --release ${{ matrix.features }}
 
   checks:
     name: Feature powerset, clippy, fmt
@@ -58,14 +58,14 @@ jobs:
       - name: rustfmt
         run: cargo fmt --check
       - name: Feature powerset (eagle)
-        run: cargo hack check -p elle-eagle --feature-powerset --exclude-features defmt-logging,default,rpc-rc --release
+        run: cargo hack check --locked -p elle-eagle --feature-powerset --exclude-features defmt-logging,default,rpc-rc --release
       - name: Feature powerset (dart)
-        run: cargo hack check -p elle-dart --feature-powerset --exclude-features defmt-logging,default,rpc-rc --release
+        run: cargo hack check --locked -p elle-dart --feature-powerset --exclude-features defmt-logging,default,rpc-rc --release
       - name: Clippy (no warnings)
         run: |
           for airframe in eagle dart; do
             for features in "" "--no-default-features --features rpc-control,rpc-rc,gnss"; do
-              (cd "crates/elle-$airframe" && cargo clippy --release $features -- -D warnings)
+              (cd "crates/elle-$airframe" && cargo clippy --locked --release $features -- -D warnings)
             done
           done
 
@@ -82,16 +82,24 @@ jobs:
       - name: System libraries for probe-rs
         run: sudo apt-get update && sudo apt-get install -y libudev-dev
       - name: Host tool
-        run: cargo clippy -p elle-rpc-host --target x86_64-unknown-linux-gnu -- -D warnings
+        run: |
+          cargo clippy --locked -p elle-rpc-host --target x86_64-unknown-linux-gnu --all-targets -- -D warnings
+          cargo test --locked -p elle-rpc-host --target x86_64-unknown-linux-gnu
       - name: Replay tool
         run: |
-          cargo clippy -p elle-replay --target x86_64-unknown-linux-gnu --all-targets -- -D warnings
-          cargo test -p elle-replay --target x86_64-unknown-linux-gnu
+          cargo clippy --locked -p elle-replay --target x86_64-unknown-linux-gnu --all-targets -- -D warnings
+          cargo test --locked -p elle-replay --target x86_64-unknown-linux-gnu
       - name: elle-control tests (eagle)
-        run: cargo test -p elle-control --target x86_64-unknown-linux-gnu
+        run: cargo test --locked -p elle-control --target x86_64-unknown-linux-gnu
       - name: elle-control tests (dart)
-        run: cargo test -p elle-control --target x86_64-unknown-linux-gnu --features platform-dart
+        run: cargo test --locked -p elle-control --target x86_64-unknown-linux-gnu --features platform-dart
       - name: elle-nav tests
-        run: cargo test -p elle-nav --target x86_64-unknown-linux-gnu
+        run: cargo test --locked -p elle-nav --target x86_64-unknown-linux-gnu
       - name: elle-ulog tests
-        run: cargo test -p elle-ulog --target x86_64-unknown-linux-gnu
+        run: cargo test --locked -p elle-ulog --target x86_64-unknown-linux-gnu
+      - name: Sensor driver tests
+        run: |
+          cargo test --locked -p mmc5616wa -p sam-m10q --target x86_64-unknown-linux-gnu
+          # The example needs dev-dependencies the vendored fork doesn't have.
+          cargo test --locked -p bmp390 --lib --features sync --target x86_64-unknown-linux-gnu
+          cargo test --locked -p bmp390 --doc --features sync --target x86_64-unknown-linux-gnu

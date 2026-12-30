@@ -39,7 +39,7 @@ Cargo workspace:
 - **`crates/elle-app/`** — the application both binaries run: boot sequence, flight and RPC control loops, RPC dispatch, ULog per-tick logging, shared tasks. The binaries keep only pins, engine setup, `bind_interrupts!`, `led_task` and `main()` — **make behaviour changes here, once**, not in a binary.
 - **`crates/elle-system/`** — `FlightController` (the flight law plus PWM, watchdog, supervisor, RC link state, events) and the RPC transport
 - **`crates/elle-hardware/`** — drivers and tasks: `crsf`, `dshot`, `event`, `flash`, `gnss`, `imu`, `led`, `pwm`, `sd_writer`, `timing`, `watchdog`, the ULog logger
-- **`crates/elle-control/`** — pure algorithms, host-testable: `arming`, `attitude`, `autotune`, `beep`, `commands`, `filter`, `flight_law`, `governor`, `gyro_bias`, `heading`, `level_cal`, `mixing`, `pid`, `write_batch`
+- **`crates/elle-control/`** — pure algorithms, host-testable: `arming`, `attitude`, `autotune`, `beep`, `commands`, `filter`, `flight_law`, `frame_buf`, `governor`, `gyro_bias`, `heading`, `level_cal`, `mixing`, `pid`, `write_batch`
 - **`crates/elle-config/`** — every tunable constant and per-platform value (`lib.rs`, `lut.rs`, `profile.rs`)
 - **`crates/elle-rpc-icd/`** — shared RPC Interface Control Document
 - **`crates/elle-ulog/`** — `no_std` ULog encoder
@@ -98,6 +98,10 @@ cargo test  -p elle-control  --target x86_64-unknown-linux-gnu --features platfo
 cargo test  -p elle-nav      --target x86_64-unknown-linux-gnu
 cargo test  -p elle-ulog     --target x86_64-unknown-linux-gnu   # header fits the 4 KB buffer
 cargo test  -p elle-replay   --target x86_64-unknown-linux-gnu   # synthetic log, end to end
+cargo test  -p elle-rpc-host --target x86_64-unknown-linux-gnu   # MCP engine and ESC-write gates, …
+cargo test  -p mmc5616wa -p sam-m10q --target x86_64-unknown-linux-gnu
+cargo test  -p bmp390 --lib --features sync --target x86_64-unknown-linux-gnu  # --lib: its example doesn't build here
+cargo test  -p bmp390 --doc --features sync --target x86_64-unknown-linux-gnu
 cargo run   -p elle-replay   --target x86_64-unknown-linux-gnu -- logs/LOG_NNNN.ulg
 ```
 
@@ -106,10 +110,13 @@ cargo run   -p elle-replay   --target x86_64-unknown-linux-gnu -- logs/LOG_NNNN.
 `.github/workflows/ci.yaml` on every PR: release builds of eagle and dart × flight /
 `rpc-control,gnss` / `rpc-control,rpc-rc,gnss`; `cargo fmt --check`; both powerset
 checks; clippy `-D warnings` on both airframes (flight and RPC+RC) and the host tool;
-`elle-control` tests for both platforms (governor step response, level cal, autotune,
-arming, …, the attitude pipeline and raw IMU capture); `elle-nav` tests (geodesy, estimator,
+`elle-rpc-host` tests (MCP engine and ESC-write gates, …);
+`elle-control` tests for both platforms (governor step response, control directions, level cal,
+autotune, arming, …, the attitude pipeline and raw IMU capture); `elle-nav` tests (geodesy, estimator,
 closed-loop L1 line and loiter with wind); `elle-ulog` (header size); `elle-replay` (clippy,
-and a synthetic log written by the firmware encoder, replayed end to end).
+and a synthetic log written by the firmware encoder, replayed end to end); the `mmc5616wa`,
+`sam-m10q` and `bmp390` driver tests. Every cargo build, check, clippy and test there runs
+`--locked`, so commit `Cargo.lock` with any dependency change.
 
 ## Pin Map
 
