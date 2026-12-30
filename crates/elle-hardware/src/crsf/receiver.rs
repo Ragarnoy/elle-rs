@@ -1,6 +1,7 @@
-use crsf::{Packet, Parser, ParserConfig};
+use crsf::{Packet, ParseError, Parser, ParserConfig};
 use defmt::{debug, warn};
 use elle_control::commands::{PilotCommands, RawCommands};
+use elle_control::crsf_frame;
 use embassy_rp::mode::Async;
 use embassy_rp::uart::{Config, DataBits, Parity, StopBits, UartRx};
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
@@ -72,11 +73,20 @@ struct RxStats {
 fn handle_frame(parser: &mut Parser, bytes: &[u8], stats: &mut RxStats) {
     let mut remaining = bytes;
     while !remaining.is_empty() {
-        let Some((result, rest)) = parser.push_bytes(remaining) else {
+        let Some((result, rest)) = parser.push_bytes_raw(remaining) else {
             break;
         };
         remaining = rest;
-        match result {
+        // A frame too short for its type panics the crate's `Packet::parse`:
+        // drop it as a parse error, like a bad CRC.
+        let packet = result.and_then(|raw| {
+            if crsf_frame::long_enough(raw.data()) {
+                Packet::parse(raw)
+            } else {
+                Err(ParseError::InvalidLength { len: raw.data()[1] })
+            }
+        });
+        match packet {
             Ok(Packet::RcChannelsPacked(channels)) => {
                 stats.frames += 1;
                 if stats.frames == 1 {

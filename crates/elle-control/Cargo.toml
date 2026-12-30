@@ -32,3 +32,5 @@ embassy-executor = { workspace = true }
 embassy-futures = { workspace = true }
 critical-section = { version = "1.2", features = ["std"] }
 sha2 = "0.10"
+# The real CRSF parser, behind the frame length check (tests/crsf_frame.rs).
+crsf = { workspace = true }

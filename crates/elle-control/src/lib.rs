@@ -6,6 +6,7 @@ pub mod autotune;
 pub mod beep;
 pub mod boot_mode;
 pub mod commands;
+pub mod crsf_frame;
 pub mod dshot_pace;
 pub mod esc;
 pub mod esc_link;

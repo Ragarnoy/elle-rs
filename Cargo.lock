@@ -1244,6 +1244,7 @@ version = "0.3.0"
 dependencies = [
  "bytemuck",
  "critical-section",
+ "crsf",
  "defmt 1.2.0",
  "elle-config",
  "embassy-executor",
