@@ -78,13 +78,15 @@ Feature flags (both binaries; they forward to `elle-app`):
 - `tap-cal-lock` — the double-tap never starts a calibration (mag or level): `elle-hardware` never enables the ICM-42686's tap detection (no event 120, no tap register reads on Core 1). Event 121 at boot and `BUILD_FEATURE_TAP_CAL_LOCK` in `GetBuildInfo` report it. RPC calibration commands are unaffected.
 - `imu-raw-log` — every 1 kHz IMU sample as the raw 20-bit FIFO integers (`imu_raw`, batches of 10) plus the mag as fed (`imu_raw_mag`) and the AHRS/bias/mount state (`imu_raw_ctx`, every 1000 samples and on change), ~20 kB/s: enough for a host replay to reproduce the attitude angles exactly (`elle_control::imu_raw`), and for sizing `GYRO_RATE_LPF_HZ`. `attitude_data` drops to 50 Hz and the ULog queue doubles to 128 slots (+~37 kB RAM). Bench and test flights.
 
+- `board-rev-b` — the rev B board (proposal [0013](docs/changes/0013-board-rev-b.md)): its flash layout and linker limit, `-B` platform name, and **arming refused** (`elle_config::ARMING_ALLOWED`, event 180). The sensor drivers are still rev A's, so an ICM-45686 stops the boot at the IMU identity check. Work for it must not change rev A images: compare with `tools/rev-a-identity.sh BASE HEAD`.
+
 CRSF telemetry TX and ULog are always compiled in.
 
 ### Feature powerset check
 
 ```sh
-cargo hack check -p elle-eagle --feature-powerset --exclude-features defmt-logging,default,rpc-rc --release
-cargo hack check -p elle-dart  --feature-powerset --exclude-features defmt-logging,default,rpc-rc --release
+cargo hack check -p elle-eagle --feature-powerset --exclude-features defmt-logging,default,rpc-rc,board-rev-b --release
+cargo hack check -p elle-dart  --feature-powerset --exclude-features defmt-logging,default,rpc-rc,board-rev-b --release
 ```
 
 ### Host tool and tests
@@ -95,6 +97,7 @@ The workspace defaults to thumbv8m, so host crates need an explicit target:
 cargo build -p elle-rpc-host --target x86_64-unknown-linux-gnu
 cargo test  -p elle-control  --target x86_64-unknown-linux-gnu                          # eagle config
 cargo test  -p elle-control  --target x86_64-unknown-linux-gnu --features platform-dart  # dart config
+cargo test  -p elle-control  --target x86_64-unknown-linux-gnu --features board-rev-b --test board_rev_b  # rev B
 cargo test  -p elle-nav      --target x86_64-unknown-linux-gnu
 cargo test  -p elle-ulog     --target x86_64-unknown-linux-gnu   # header fits the 4 KB buffer
 cargo test  -p elle-replay   --target x86_64-unknown-linux-gnu   # synthetic log, end to end
@@ -108,7 +111,7 @@ cargo run   -p elle-replay   --target x86_64-unknown-linux-gnu -- logs/LOG_NNNN.
 ### CI
 
 `.github/workflows/ci.yaml` on every PR: release builds of eagle and dart × flight /
-`rpc-control,gnss` / `rpc-control,rpc-rc,gnss`; `cargo fmt --check`; both powerset
+`rpc-control,gnss` / `rpc-control,rpc-rc,gnss`, and of `board-rev-b` × flight / RPC+RC; `cargo fmt --check`; both powerset
 checks; clippy `-D warnings` on both airframes (flight and RPC+RC) and the host tool;
 `elle-rpc-host` tests (MCP engine and ESC-write gates, …);
 `elle-control` tests for both platforms (governor step response, control directions, level cal,
@@ -260,6 +263,7 @@ second boot mode, entered only by a reboot the firmware forces itself:
 
 ### Flash persistence (`elle-hardware/src/flash/`)
 
+- The layout is `elle_config::flash_map` (`REV_A` / `REV_B`), shared with both `build.rs` files, which set the linker's program size from it. Addresses below are rev A's; rev B has settings at 0x1F0000–0x1FFFFF and no legacy ULog region.
 - Profile region 0x200000–0x20FFFF: `sequential-storage` MapStorage, `MAP_KEY_SLOTS = 4`. Entries are `elle_config::profile::ProfileEntry` — **1** PID gains (32 B), **2** mag cal offsets (12 B), **3** level cal quaternion (16 B); never renumber. A new entry needs `MAP_KEY_SLOTS` raised.
 - **Policy: one setting per key, all access through `sequential-storage`.** Clearing a setting (`clearpid`, `mag cal clear`, `level cal clear`) is `FlashRequest::ClearProfileEntry`, which calls `remove_item` on that key only (the RP flash driver is `MultiwriteNorFlash`); boot then falls back to firmware defaults. Never erase the profile region directly. The loaders still treat zero mag offsets and an identity mount as "not calibrated", which is what older firmware stored on clear.
 - ULog region 0x210000–0xFFFFFF: legacy queue, still served by extract/erase RPC.

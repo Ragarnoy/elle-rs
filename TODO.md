@@ -91,7 +91,7 @@ eagle's no-Stabilized gate (proposal [0010](docs/changes/0010-mag-axis-alignment
   against the CG: add 2–3° of down-thrust on both motors, or move the CG slightly
   forward. Re-check with a Stabilized pass at full throttle and setpoint 0.
 
-**Crash detection / auto-disarm (~2–3 h)**
+**Crash detection / auto-disarm (~2–3 h)** — rev A only as written: on rev B, GPIO4 is the IMUs' clock input and no INT2 reaches the MCU.
 - ICM-42686 APEX Wake-on-Motion + Significant Motion Detection routed to INT2 (GPIO4, wired, unused).
 - Core 1 waits on GPIO4, confirms `INT_STATUS3.smd_int`, signals Core 0 → disarm + event + MotorStop. Only while armed; threshold in `elle-config` high enough to ignore flight loads.
 - `crash_detected` in `FlightState` / ULog.

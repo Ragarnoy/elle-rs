@@ -72,6 +72,20 @@ yet. The fixes change flight behaviour, so they go through proposals first: draf
 Either RPC build can reboot into **ESC-config mode** for AM32 ESC settings (no
 DShot, arming locked): see [ESC configuration](#esc-configuration-bench).
 
+### Rev B boards
+
+A rev B board (2 MB flash, two IMUs, GNSS on a cable) needs a `board-rev-b` build, e.g.
+`cargo run --release --features board-rev-b`; its name in `GetBuildInfo` and in the log ends
+in `-B`. That build **cannot arm** yet (event 180). The status and the open decisions are in
+proposal [0013](changes/0013-board-rev-b.md).
+
+- **Never flash a rev A build on a rev B board.** Its settings and log addresses lie past the
+  end of the chip, and a save or an erase may overwrite the program.
+- **Don't plug a bought GPS cable into J10 without checking every wire.** As drawn, J10 is not in
+  the usual autopilot order: such a cable puts 5 V on a data pin.
+- **Don't plug the debug probe in by habit.** Where rev A has its SWD header, rev B has OUT6,
+  with 5 V where the probe expects 3.3 V.
+
 ## Arming and disarming
 
 ### Throttle gesture (RC)

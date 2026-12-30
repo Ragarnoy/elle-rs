@@ -2,7 +2,7 @@
 
 | | |
 |-|-|
-| Status | Draft |
+| Status | Draft, revised 2026-12-30: detection and logging only, no action in flight |
 | Airframes | both (hardware: Rev B PCB, both eagle and dart) |
 | Date | 2026-10-05 |
 | Version impact | minor |
@@ -12,7 +12,7 @@
 
 Rev B of the PCB adds a second ICM-45686 (`U6`) on the shared SPI0 bus, with its own
 chip-select/interrupt (GPIO6/GPIO7) and a shared `CLKIN` so both IMUs' sample clocks
-stay locked together. This is a hardware-side proposal already captured in the PCB
+stay locked together (the firmware doesn't drive that clock: proposal 0013). This is a hardware-side proposal already captured in the PCB
 repo; this document is the firmware side — what, if anything, to do with the second
 sensor, and why it needs a proposal before any code is written.
 
@@ -50,12 +50,14 @@ PCB repo, unrelated to this proposal.
 
 ## Behaviour delta
 
-No change to arming, failsafe, modes, or anything the pilot commands. The only
-pilot-visible effect is a new failsafe trigger and its LED/event signature.
+No change to arming, failsafe, modes, or anything the pilot commands: a disagreement is
+logged and reported, and nothing acts on it. An earlier draft disarmed on it. That is
+withdrawn: with two sensors the firmware can't tell which one is wrong, and a false alarm
+would cut the engines in the air. An action needs its own proposal, on flight data.
 
 | Situation | Before | After |
 |-----------|--------|-------|
-| Second IMU disagrees with the primary beyond threshold, while armed | Nothing detects this; flight continues on a possibly-bad attitude | New event fires; disarms via the existing attitude-controller-off path (same effect as `check_core1_health` losing the heartbeat today) |
+| Second IMU disagrees with the primary beyond threshold, while armed | Nothing detects this; flight continues on a possibly-bad attitude | New event and the divergence in the log; flight continues as before |
 | Second IMU fails to initialize at boot, or its FIFO stalls | Not detected (no second IMU exists today) | Logged (new event), does not block arming on its own — primary IMU is still the sole input to control; this is detection, not redundancy |
 
 ## Design
@@ -84,8 +86,8 @@ pilot-visible effect is a new failsafe trigger and its LED/event signature.
 
 ## Interfaces
 
-- **Events:** two new codes in the next free range (170+): divergence detected
-  while armed (disarm path), and second-IMU init/stall failure (log-only). Add the
+- **Events:** two codes in the board-revision block (180–189, see proposal 0013):
+  183 for second-IMU init/stall failure, and a new one for divergence. Both log-only. Add the
   host label in `tools/elle-rpc-host/src/events.rs` and a row in
   `docs/OPERATIONS.md`'s event table.
 - **RPC:** none planned — this is log/event only, no new query endpoint unless a
@@ -95,17 +97,16 @@ pilot-visible effect is a new failsafe trigger and its LED/event signature.
   metric, at a rate to be decided once the Core 1 timing check is done (likely
   decimated, not 1 kHz, matching `attitude_data`'s existing 50 Hz pattern under
   `imu-raw-log`).
-- **CRSF telemetry / LED:** divergence-while-armed disarm reuses the existing
-  Core-1-health-loss LED pattern; no new pattern needed unless review wants one to
-  distinguish the two causes.
+- **CRSF telemetry / LED:** none.
 
 ## Flight-safety risks
 
 | Risk | Effect | Mitigation |
 |------|--------|------------|
 | Second IMU's SPI reads blow the 1 kHz Core 1 budget | Late or dropped primary-IMU samples, degraded control | Measure against `CORE1_LOAD` before flight; decimate the second pipeline's rate if needed |
-| Divergence threshold too tight | Nuisance disarms on legitimate vibration/transient disagreement | Tune from bench + flight log data before enabling the disarm path; log-only first, gate the disarm behind a flight log review (same gated-rollout pattern as the yaw damper, proposal 0001) |
+| Divergence threshold too tight | Nuisance events on legitimate vibration/transient disagreement | Log-only; tune it from bench and flight logs |
 | Divergence threshold too loose | Fails to catch a real single-IMU fault, false sense of coverage | Bench-fault-inject (disconnect/short one IMU under test) before trusting the detector |
+| A fault on U6 disturbs the SPI bus both IMUs share | Bad or missing primary samples | Bench test with U6 held in reset and with its chip select stuck, before flight |
 | Second IMU's gyro bias measurement runs into the same first-still-second window and takes longer than the primary's | Arming delayed, or proceeds with one bias unmeasured | Confirm both complete within the existing arming timing before this reaches flight |
 
 ## Verification
@@ -119,23 +120,17 @@ pilot-visible effect is a new failsafe trigger and its LED/event signature.
   rest and under hand-applied motion, `core1_load` stays within budget with both
   running, a bench fault injection (block one IMU's CS or starve its FIFO) raises
   the new event.
-- **Flight:** log-only first (no disarm path enabled) for at least one flight on
-  each airframe to collect real divergence data before gating the disarm behind a
-  threshold, per the risk table above.
+- **Flight:** log-only, at least one flight on each airframe to collect real divergence data.
 
 ## Rollback
 
-Both the comparison task and the disarm path are gated behind an `elle-config`
-constant (divergence threshold, or a dedicated enable flag mirroring
-`AHRS_TURN_COMP`'s `Off` default). Set it to a disabled/inert value to turn the
-disarm path off without a code change. The second IMU's driver init and logging can
-stay running even with the disarm path off — it's additive and doesn't touch
-control. Full rollback otherwise reverts the commit; nothing is written to flash.
+The comparison is gated behind an `elle-config` constant, off by default (mirroring
+`AHRS_TURN_COMP`'s `Off`). It is additive and doesn't touch control. Full rollback
+reverts the commit; nothing is written to flash.
 
 ## Doc updates
 
 - [ ] `docs/OPERATIONS.md` (new event rows)
-- [ ] `STATE_DIAGRAMS.md` (new disarm trigger, if the gated rollout reaches that stage)
 - [ ] `TEST_PLAN.md` (new bench row)
 - [ ] `CLAUDE.md` (Core 1 task list, IMU pipeline section)
 - [ ] `crates/elle-ulog/README.md` (new message)

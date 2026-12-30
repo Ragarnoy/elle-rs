@@ -120,6 +120,11 @@ the surface they break: operator behaviour, RPC ICD, flash profile, ULog or even
   older logs with the alignment applied.
 
 ### Added
+- `board-rev-b` build for the rev B board (RPC ICD, additive: build-info bit 5, an
+  erase refusal code; event 180; flash profile: settings at 0x1F0000 on rev B only).
+  It has the 2 MB flash layout and refuses every arm until the bench gates of
+  proposal 0013 pass. Its sensor drivers are still rev A's. Rev A builds are not
+  affected.
 - Event 64: a stored setting (PID gains, mag cal, level cal) was rejected, unreadable
   or timed out at boot and its default is in use. Event 65: clearing a stored setting
   failed, so it returns at the next boot. Event 66: a mag cal could not be saved and
