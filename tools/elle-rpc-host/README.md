@@ -163,14 +163,17 @@ above zero (event 18).
 Values are health-coloured where a threshold is meaningful (satellites, HDOP, ESC
 temperature, control-loop time against the loop period (5 ms at 200 Hz, read from `elle-config`), RC age against the
 firmware's warning/timeout staging). Missing data is dimmed rather than shown at full
-brightness.
+brightness, and so are the last values once the link has dropped. The armed state reads
+`ARMED ?` until a status has been read, once it is over 3 s old, and without a link.
+Engine speed is mechanical RPM for the airframe `GetBuildInfo` names, else eRPM. The
+`Elevon mix` pulses are the mixer's, before the trim.
 
 Keys: `Enter` run · `Tab` complete · `↑↓` history · `Esc` clear · `^C`/`^D` quit.
 Commands come from the `COMMANDS` table in `src/tui/commands.rs` — adding an entry
 there updates tab completion, `help`, and the help bar together.
 
 Poll rates: attitude and controller 10 Hz, RC 20 Hz, mag and engine 5 Hz, baro and
-GNSS 1 Hz, status 0.5 Hz; UI redraw 10 Hz.
+GNSS 1 Hz, status 2 Hz; UI redraw 10 Hz.
 
 ## Artificial horizon
 

@@ -1,7 +1,7 @@
 //! TUI application state
 
 use std::collections::VecDeque;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Local};
 use elle_rpc_icd::*;
@@ -9,6 +9,8 @@ use elle_rpc_icd::*;
 const LOG_HISTORY: usize = 256;
 const ATTITUDE_HISTORY: usize = 60;
 const COMMAND_HISTORY: usize = 64;
+/// Older than this, a status no longer says whether the aircraft is armed.
+const STATUS_MAX_AGE: Duration = Duration::from_secs(3);
 
 /// A log line as displayed: the device event plus host-side arrival time and a
 /// repeat count for collapsed duplicates.
@@ -22,6 +24,8 @@ pub struct LogEntry {
 pub struct AppState {
     // Device info (polled)
     pub status: Option<StatusResp>,
+    /// When `status` was read.
+    pub status_at: Option<Instant>,
     pub attitude: Option<AttitudeResp>,
     pub performance: Option<PerformanceResp>,
     pub version: Option<VersionResp>,
@@ -111,6 +115,7 @@ impl AppState {
     pub fn new() -> Self {
         Self {
             status: None,
+            status_at: None,
             attitude: None,
             performance: None,
             version: None,
@@ -157,6 +162,18 @@ impl AppState {
 
         self.attitude = Some(att);
         self.mark_poll_success();
+    }
+
+    pub fn set_status(&mut self, s: StatusResp) {
+        self.status = Some(s);
+        self.status_at = Some(Instant::now());
+        self.mark_poll_success();
+    }
+
+    /// The status, while the link is up and it is recent; `None` when unknown.
+    pub fn fresh_status(&self) -> Option<StatusResp> {
+        let recent = self.status_at.is_some_and(|t| t.elapsed() < STATUS_MAX_AGE);
+        self.status.filter(|_| self.connected && recent)
     }
 
     pub fn push_controller_output(&mut self, c: ControllerOutputResp) {

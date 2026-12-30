@@ -62,12 +62,12 @@ pub fn draw(f: &mut Frame, state: &AppState) {
 }
 
 fn draw_header(f: &mut Frame, area: Rect, state: &AppState) {
-    let armed = state.status.map(|s| s.armed).unwrap_or(false);
+    // Unknown (no status yet, stale, or no link) must never read as DISARMED.
+    let status = state.fresh_status();
 
-    let failsafe = state.status.map(|s| s.failsafe).unwrap_or(false);
+    let failsafe = status.map(|s| s.failsafe).unwrap_or(false);
 
-    let mode = state
-        .status
+    let mode = status
         .map(|s| format!("{:?}", s.mode))
         .unwrap_or_else(|| "---".into());
 
@@ -88,13 +88,17 @@ fn draw_header(f: &mut Frame, area: Rect, state: &AppState) {
         "DISCONNECTED"
     };
 
-    let armed_style = if armed {
-        Style::default().fg(Color::Red).add_modifier(Modifier::BOLD)
-    } else {
-        Style::default().fg(Color::Green)
+    let (armed_text, armed_style) = match status.map(|s| s.armed) {
+        Some(true) => (
+            "ARMED",
+            Style::default().fg(CRIT).add_modifier(Modifier::BOLD),
+        ),
+        Some(false) => ("DISARMED", Style::default().fg(OK)),
+        None => (
+            "ARMED ?",
+            Style::default().fg(WARN).add_modifier(Modifier::BOLD),
+        ),
     };
-
-    let armed_text = if armed { "ARMED" } else { "DISARMED" };
 
     let failsafe_span = if failsafe {
         Span::styled(
@@ -105,7 +109,7 @@ fn draw_header(f: &mut Frame, area: Rect, state: &AppState) {
         Span::raw("")
     };
 
-    let autotune_span = match state.status.map(|s| s.autotune_state).unwrap_or(0) {
+    let autotune_span = match status.map(|s| s.autotune_state).unwrap_or(0) {
         1 => Span::styled(
             " | AT PITCH",
             Style::default()
@@ -239,6 +243,12 @@ fn draw_main(f: &mut Frame, area: Rect, state: &AppState) {
 
     draw_telemetry(f, chunks[0], state);
     draw_rc_channels(f, chunks[1], state);
+    if !state.connected {
+        // The last values, not live ones.
+        for area in &chunks[..2] {
+            f.buffer_mut().set_style(*area, Style::default().fg(MUTED));
+        }
+    }
     draw_logs(f, chunks[2], state);
 }
 
@@ -1084,5 +1094,47 @@ mod tests {
             let text = telemetry_text(&state);
             assert!(text.contains(shown), "{platform}: {text}");
         }
+    }
+
+    /// The header's armed text and its colour.
+    fn armed_shown(state: &AppState) -> (String, Color) {
+        let mut term = Terminal::new(TestBackend::new(120, 3)).unwrap();
+        term.draw(|f| draw_header(f, f.area(), state)).unwrap();
+        let buf = term.backend().buffer().clone();
+        let row: String = (0..120).map(|x| buf[(x, 1)].symbol()).collect();
+        let text = ["DISARMED", "ARMED ?", "ARMED"]
+            .into_iter()
+            .find(|t| row.contains(t))
+            .unwrap_or_else(|| panic!("no armed state: {row}"));
+        let x = row[..row.find(text).unwrap()].chars().count() as u16;
+        (text.to_string(), buf[(x, 1)].fg)
+    }
+
+    #[test]
+    fn an_unknown_armed_state_is_not_shown_as_disarmed() {
+        let unknown = ("ARMED ?".to_string(), WARN);
+        let mut state = AppState::new();
+        state.connected = true;
+        assert_eq!(armed_shown(&state), unknown, "no status yet");
+
+        let status = |armed| elle_rpc_icd::StatusResp {
+            armed,
+            failsafe: false,
+            mode: elle_rpc_icd::ControlMode::Manual,
+            imu_calibrated: true,
+            imu_error_count: 0,
+            rc_age_ms: 0,
+            autotune_state: 0,
+        };
+        state.set_status(status(false));
+        assert_eq!(armed_shown(&state), ("DISARMED".to_string(), OK));
+        state.set_status(status(true));
+        assert_eq!(armed_shown(&state), ("ARMED".to_string(), CRIT));
+
+        state.connected = false;
+        assert_eq!(armed_shown(&state), unknown, "link down");
+        state.connected = true;
+        state.status_at = std::time::Instant::now().checked_sub(std::time::Duration::from_secs(4));
+        assert_eq!(armed_shown(&state), unknown, "stale status");
     }
 }
