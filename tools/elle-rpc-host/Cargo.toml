@@ -17,7 +17,7 @@ cobs = { workspace = true }
 esc-protocol = { workspace = true, features = ["std", "serde"] }
 
 probe-rs = { version = "0.32", default-features = false, features = ["builtin-targets", "builtin-formats"] }
-clap = { version = "4", features = ["derive"] }
+clap = { version = "4", features = ["derive", "env"] }
 tokio = { version = "1", features = ["full"] }
 anyhow = "1.0"
 ratatui = "0.30"

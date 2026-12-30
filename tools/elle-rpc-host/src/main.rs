@@ -15,6 +15,14 @@ use clap::{Parser, Subcommand};
 #[derive(Parser)]
 #[command(name = "elle", about = "Elle flight controller CLI")]
 struct Cli {
+    /// The debug probe to use, `VID:PID[:SERIAL]`. Needed when several are attached.
+    #[arg(
+        long,
+        global = true,
+        env = "PROBE_RS_PROBE",
+        value_name = "VID:PID[:SERIAL]"
+    )]
+    probe: Option<probe_rs::probe::DebugProbeSelector>,
     #[command(subcommand)]
     command: Option<Commands>,
 }
@@ -46,6 +54,9 @@ enum Commands {
 #[tokio::main]
 async fn main() -> Result<()> {
     let cli = Cli::parse();
+    if let Some(p) = cli.probe {
+        elle_rpc_host::probe::set_selector(p);
+    }
 
     match cli.command {
         None => tui::run().await,

@@ -28,19 +28,15 @@ use elle_rpc_host::link::Link;
 use self::commands::CommandResult;
 use self::state::AppState;
 
-/// How many status polls retry an unanswered ESC-mode query.
+/// How many slow (2 s) polls retry an unanswered ESC-mode query.
 const ESC_MODE_TRIES: u8 = 5;
 
 pub async fn run() -> Result<()> {
     // Connect to probe and set up RTT
-    let mut link = Some(Link::connect()?);
-    let mut client = link
-        .as_ref()
-        .map(|l| l.client.clone())
-        .expect("just connected");
-
-    // Subscribe to topics
-    let mut log_sub = client.subscribe_multi::<LogTopic>(64).await?;
+    let mut first = Link::connect()?;
+    let mut client = first.client.clone();
+    let mut log_sub = first.events.take().expect("fresh link");
+    let mut link = Some(first);
 
     // Initialize terminal
     enable_raw_mode()?;
@@ -78,7 +74,16 @@ pub async fn run() -> Result<()> {
     )
     .await
     {
-        state.status = Some(s);
+        state.set_status(s);
+    }
+    // Older firmware never answers: don't wait long.
+    if let Ok(Ok(b)) = tokio::time::timeout(
+        Duration::from_millis(500),
+        client_ref.send_resp::<GetBuildInfoEndpoint>(&()),
+    )
+    .await
+    {
+        state.pole_pairs = state::pole_pairs(&b.platform);
     }
     // Firmware without ESC configuration never answers: don't wait long.
     if let Ok(Ok(m)) = tokio::time::timeout(Duration::from_millis(500), esc::mode(&client)).await {
@@ -89,7 +94,8 @@ pub async fn run() -> Result<()> {
 
     let mut tick_interval = tokio::time::interval(Duration::from_millis(100)); // 10Hz UI refresh
     let mut attitude_interval = tokio::time::interval(Duration::from_millis(100)); // 10Hz attitude poll
-    let mut status_interval = tokio::time::interval(Duration::from_secs(2)); // Status poll
+    let mut status_interval = tokio::time::interval(Duration::from_millis(500)); // 2Hz status poll
+    let mut slow_interval = tokio::time::interval(Duration::from_secs(2)); // ULog info, time, perf
     let mut mag_interval = tokio::time::interval(Duration::from_millis(200)); // 5Hz mag poll
     let mut baro_interval = tokio::time::interval(Duration::from_secs(1)); // 1Hz baro poll
     let mut gnss_interval = tokio::time::interval(Duration::from_secs(1)); // 1Hz GNSS poll
@@ -171,15 +177,12 @@ pub async fn run() -> Result<()> {
                                         );
                                         terminal.draw(|f| ui::draw(f, &state))?;
                                         let old = link.take().expect("link held");
-                                        let (new, mode) = match esc::reconnect(old).await {
+                                        let (mut new, mode) = match esc::reconnect(old).await {
                                             Ok(v) => v,
                                             Err(e) => break Err(e.context("reattach after the reboot")),
                                         };
                                         client = new.client.clone();
-                                        log_sub = match client.subscribe_multi::<LogTopic>(64).await {
-                                            Ok(sub) => sub,
-                                            Err(e) => break Err(anyhow::anyhow!("event subscription after the reboot: {e:?}")),
-                                        };
+                                        log_sub = new.events.take().expect("fresh link");
                                         log_sub_closed = false;
                                         link = Some(new);
                                         state.esc_mode = Some(mode);
@@ -288,17 +291,20 @@ pub async fn run() -> Result<()> {
                 }
             }
 
-            // Periodic status + ULog info + time + perf poll
+            // Periodic status poll (armed, failsafe, mode)
             _ = status_interval.tick(), if state.background_task.is_none() => {
                 if let Ok(Ok(s)) = tokio::time::timeout(
-                    Duration::from_secs(1),
+                    Duration::from_millis(200),
                     client.send_resp::<GetStatusEndpoint>(&()),
                 ).await {
-                    state.status = Some(s);
-                    state.mark_poll_success();
+                    state.set_status(s);
                 }
+            }
+
+            // Periodic ULog info + time + perf poll
+            _ = slow_interval.tick(), if state.background_task.is_none() => {
                 // Mode unknown (the first query failed): retry a few times, at
-                // the status rate, so an ESC-config boot is still noticed. Firmware
+                // this slow rate, so an ESC-config boot is still noticed. Firmware
                 // without the endpoint stops being asked after the last try.
                 if state.esc_mode.is_none()
                     && esc_mode_query.is_none()

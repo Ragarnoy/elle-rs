@@ -1,6 +1,6 @@
 //! TUI command parsing and execution
 
-use elle_rpc_host::esc;
+use elle_rpc_host::{arm, esc};
 use elle_rpc_icd::*;
 
 use super::state::EscView;
@@ -334,10 +334,7 @@ pub async fn execute(input: &str, client: &HostClient<WireError>) -> CommandResu
         }
         Some("autotune") => {
             if parts.len() < 2 {
-                return CommandResult::Err(
-                    "Usage: autotune <pitch|roll> [relay_deg] [cycles] [tl|zn|so] | autotune abort"
-                        .into(),
-                );
+                return CommandResult::Err(AUTOTUNE_USAGE.into());
             }
             match parts[1].to_lowercase().as_str() {
                 "abort" | "stop" => cmd_autotune_abort(client).await,
@@ -347,20 +344,10 @@ pub async fn execute(input: &str, client: &HostClient<WireError>) -> CommandResu
                     } else {
                         elle_rpc_icd::AUTOTUNE_AXIS_ROLL
                     };
-                    let relay_deg: f32 = parts.get(2).and_then(|s| s.parse().ok()).unwrap_or(5.0);
-                    let cycles: u8 = parts.get(3).and_then(|s| s.parse().ok()).unwrap_or(6);
-                    if !(1..=elle_rpc_icd::AUTOTUNE_MAX_CYCLES).contains(&cycles) {
-                        return CommandResult::Err(format!(
-                            "autotune cycles must be 1-{}",
-                            elle_rpc_icd::AUTOTUNE_MAX_CYCLES
-                        ));
+                    match parse_autotune(&parts[2..]) {
+                        Ok(run) => cmd_autotune_start(client, axis, run).await,
+                        Err(e) => CommandResult::Err(e),
                     }
-                    let rule: u8 = match parts.get(4).map(|s| s.to_lowercase()).as_deref() {
-                        Some("zn") => 1,
-                        Some("so") => 2,
-                        _ => 0, // TyreusLuyben default
-                    };
-                    cmd_autotune_start(client, axis, relay_deg, cycles, rule).await
                 }
                 _ => {
                     CommandResult::Err("autotune subcommand must be: pitch, roll, or abort".into())
@@ -413,11 +400,14 @@ pub async fn execute(input: &str, client: &HostClient<WireError>) -> CommandResu
 }
 
 async fn cmd_arm(client: &HostClient<WireError>) -> CommandResult {
-    handle_ack(
-        timeout(CMD_TIMEOUT, client.send_resp::<ArmEndpoint>(&())).await,
-        "Arm",
-        "ARMED".into(),
-    )
+    let ack = timeout(CMD_TIMEOUT, client.send_resp::<ArmEndpoint>(&())).await;
+    match handle_ack(ack, "Arm", String::new()) {
+        CommandResult::Ok(_) => match arm::outcome(client).await {
+            arm::Outcome::Armed => CommandResult::Ok(arm::Outcome::Armed.text().into()),
+            o => CommandResult::Err(o.text().into()),
+        },
+        refused => refused,
+    }
 }
 
 /// `beep <1-5>`: DShot beep command on the engines (disarmed; plays once
@@ -460,7 +450,7 @@ async fn cmd_throttle(client: &HostClient<WireError>, percent: u8) -> CommandRes
         )
         .await,
         "Throttle",
-        format!("Throttle: {percent}%"),
+        format!("Throttle requested: {percent}% (ignored by rpc-rc builds)"),
     )
 }
 
@@ -472,7 +462,7 @@ async fn cmd_elevon(client: &HostClient<WireError>, left: i8, right: i8) -> Comm
         )
         .await,
         "Elevon",
-        format!("Elevons: L={left} R={right}"),
+        format!("Elevons requested: L={left} R={right} (ignored by rpc-rc builds)"),
     )
 }
 
@@ -484,7 +474,7 @@ async fn cmd_mode(client: &HostClient<WireError>, mode: ControlMode) -> CommandR
         )
         .await,
         "Mode",
-        format!("Mode: {mode:?}"),
+        format!("Mode requested: {mode:?} (ignored by rpc-rc builds)"),
     )
 }
 
@@ -584,7 +574,7 @@ async fn cmd_ulog_start(client: &HostClient<WireError>) -> CommandResult {
     handle_ack(
         timeout(CMD_TIMEOUT, client.send_resp::<StartULogEndpoint>(&())).await,
         "ULog start",
-        "ULog recording started".into(),
+        "ULog start requested (REC shows it running)".into(),
     )
 }
 
@@ -592,7 +582,7 @@ async fn cmd_ulog_stop(client: &HostClient<WireError>) -> CommandResult {
     handle_ack(
         timeout(CMD_TIMEOUT, client.send_resp::<StopULogEndpoint>(&())).await,
         "ULog stop",
-        "ULog recording stopped".into(),
+        "ULog stop requested (REC goes out)".into(),
     )
 }
 
@@ -695,18 +685,61 @@ async fn cmd_ulog_erase(client: &HostClient<WireError>) -> CommandResult {
     handle_ack(
         timeout(ERASE_TIMEOUT, client.send_resp::<EraseULogEndpoint>(&())).await,
         "ULog erase",
-        "ULog flash erased".into(),
+        "ULog flash erase requested (refused while armed)".into(),
     )
+}
+
+const AUTOTUNE_USAGE: &str =
+    "Usage: autotune <pitch|roll> [relay_deg] [cycles] [tl|zn|so] | autotune abort";
+
+/// What an autotune run starts with.
+#[derive(Debug, PartialEq)]
+struct AutotuneRun {
+    relay_deg_x10: u8,
+    cycles: u8,
+    rule: u8,
+}
+
+/// `[relay_deg] [cycles] [rule]`. A missing argument gets its default; one that
+/// does not parse is an error, never the default (`3deg` must not run at 5°).
+fn parse_autotune(args: &[&str]) -> Result<AutotuneRun, String> {
+    let bad = |a: &str| format!("unexpected {a:?}. {AUTOTUNE_USAGE}");
+    let relay_deg = args
+        .first()
+        .map_or(Ok(5.0), |a| a.parse::<f32>().map_err(|_| bad(a)))?;
+    let cycles = args
+        .get(1)
+        .map_or(Ok(6), |a| a.parse::<u8>().map_err(|_| bad(a)))?;
+    let rule = match args.get(2).map(|a| a.to_lowercase()).as_deref() {
+        None | Some("tl") => 0, // TyreusLuyben
+        Some("zn") => 1,
+        Some("so") => 2,
+        Some(a) => return Err(bad(a)),
+    };
+    if let Some(a) = args.get(3) {
+        return Err(bad(a));
+    }
+    if !(1..=AUTOTUNE_MAX_CYCLES).contains(&cycles) {
+        return Err(format!("autotune cycles must be 1-{AUTOTUNE_MAX_CYCLES}"));
+    }
+    Ok(AutotuneRun {
+        relay_deg_x10: elle_rpc_host::pid::relay_deg_x10(relay_deg)?,
+        cycles,
+        rule,
+    })
 }
 
 async fn cmd_autotune_start(
     client: &HostClient<WireError>,
     axis: u8,
-    relay_deg: f32,
-    cycles: u8,
-    rule: u8,
+    run: AutotuneRun,
 ) -> CommandResult {
-    let relay_deg_x10 = (relay_deg * 10.0).clamp(1.0, 255.0) as u8;
+    let AutotuneRun {
+        relay_deg_x10,
+        cycles,
+        rule,
+    } = run;
+    let relay_deg = f32::from(relay_deg_x10) / 10.0;
     let req = StartAutotuneReq {
         axis,
         relay_deg_x10,
@@ -727,7 +760,7 @@ async fn cmd_autotune_start(
         timeout(CMD_TIMEOUT, client.send_resp::<StartAutotuneEndpoint>(&req)).await,
         "Autotune start",
         format!(
-            "Autotune started: {axis_name} relay={relay_deg}° cycles={cycles} rule={rule_name}"
+            "Autotune requested: {axis_name} relay={relay_deg}° cycles={cycles} rule={rule_name}"
         ),
     )
 }
@@ -736,7 +769,7 @@ async fn cmd_autotune_abort(client: &HostClient<WireError>) -> CommandResult {
     handle_ack(
         timeout(CMD_TIMEOUT, client.send_resp::<AbortAutotuneEndpoint>(&())).await,
         "Autotune abort",
-        "Autotune aborted".into(),
+        "Autotune abort requested".into(),
     )
 }
 
@@ -750,7 +783,7 @@ async fn cmd_savepid(client: &HostClient<WireError>) -> CommandResult {
     handle_ack(
         timeout(CMD_TIMEOUT, client.send_resp::<StartAutotuneEndpoint>(&req)).await,
         "PID save",
-        "PID gains save requested".into(),
+        "PID gains save requested (refused while armed)".into(),
     )
 }
 
@@ -764,7 +797,7 @@ async fn cmd_clearpid(client: &HostClient<WireError>) -> CommandResult {
     handle_ack(
         timeout(CMD_TIMEOUT, client.send_resp::<StartAutotuneEndpoint>(&req)).await,
         "PID clear",
-        "PID gains cleared from flash (calibrations kept)".into(),
+        "PID gains clear requested (calibrations kept; refused while armed)".into(),
     )
 }
 
@@ -772,7 +805,8 @@ async fn cmd_mag_cal_start(client: &HostClient<WireError>) -> CommandResult {
     handle_ack(
         timeout(CMD_TIMEOUT, client.send_resp::<StartMagCalEndpoint>(&())).await,
         "Mag cal start",
-        "Mag cal started — rotate board in all orientations for ~30s".into(),
+        "Mag cal requested (refused while armed) — rotate board in all orientations for ~30s"
+            .into(),
     )
 }
 
@@ -780,7 +814,7 @@ async fn cmd_mag_cal_clear(client: &HostClient<WireError>) -> CommandResult {
     handle_ack(
         timeout(CMD_TIMEOUT, client.send_resp::<ClearMagCalEndpoint>(&())).await,
         "Mag cal clear",
-        "Mag cal cleared (offsets zeroed)".into(),
+        "Mag cal clear requested (refused while armed)".into(),
     )
 }
 
@@ -808,7 +842,7 @@ async fn cmd_level_cal_start(client: &HostClient<WireError>) -> CommandResult {
     handle_ack(
         timeout(CMD_TIMEOUT, client.send_resp::<StartLevelCalEndpoint>(&())).await,
         "Level cal start",
-        "Level cal started — hold the aircraft still at its reference attitude (~3s)".into(),
+        "Level cal requested (refused while armed) — hold the aircraft still at its reference attitude (~3s)".into(),
     )
 }
 
@@ -816,7 +850,7 @@ async fn cmd_level_cal_clear(client: &HostClient<WireError>) -> CommandResult {
     handle_ack(
         timeout(CMD_TIMEOUT, client.send_resp::<ClearLevelCalEndpoint>(&())).await,
         "Level cal clear",
-        "Level cal cleared (attitude uncorrected)".into(),
+        "Level cal clear requested (refused while armed)".into(),
     )
 }
 
@@ -1000,4 +1034,34 @@ async fn cmd_esc(args: &[&str], client: &HostClient<WireError>) -> CommandResult
     }
     .await;
     r.unwrap_or_else(|e| CommandResult::Err(format!("{e:#}")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn autotune_defaults_only_fill_missing_arguments() {
+        let run = |relay_deg_x10, cycles, rule| {
+            Ok(AutotuneRun {
+                relay_deg_x10,
+                cycles,
+                rule,
+            })
+        };
+        assert_eq!(parse_autotune(&[]), run(50, 6, 0));
+        assert_eq!(parse_autotune(&["3"]), run(30, 6, 0));
+        assert_eq!(parse_autotune(&["2.5", "8", "ZN"]), run(25, 8, 1));
+        for bad in [
+            &["3deg"][..],
+            &["tl"],
+            &["3", "six"],
+            &["3", "6", "xx"],
+            &["3", "6", "tl", "7"],
+            &["3", "0"],
+            &["15"],
+        ] {
+            assert!(parse_autotune(bad).is_err(), "{bad:?}");
+        }
+    }
 }

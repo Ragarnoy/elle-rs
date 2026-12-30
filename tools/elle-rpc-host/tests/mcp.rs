@@ -22,12 +22,18 @@ use serde_json::{Value, json};
 #[derive(Default)]
 struct Fc {
     armed: bool,
+    /// Take `Arm` but stay disarmed, as the control loop does with throttle up.
+    refuse_arm: bool,
     throttle: u8,
     elevons: (i8, i8),
     pitch_cdeg: i16,
     pings: u32,
     disarms: u32,
     heading_cdeg: Option<i16>,
+    /// The navigator's home distance: `None` is NaN, "not valid".
+    home_dist_m: Option<f32>,
+    autotune: Option<StartAutotuneReq>,
+    aborts: u32,
     /// The fake ESC's 192-byte settings, and how often it was written.
     esc_eeprom: Vec<u8>,
     esc_writes: u32,
@@ -42,6 +48,9 @@ fn esc_eeprom() -> Vec<u8> {
     e[4] = 19;
     e
 }
+
+/// The firmware's clock (`AonTimer`): Unix milliseconds.
+const CLOCK_MS: u64 = 1_798_000_000_000;
 
 type Shared = Arc<Mutex<Fc>>;
 
@@ -87,7 +96,7 @@ async fn run_fc(
                 }
             );
         } else if key_is::<GetTimeEndpoint>(&k) {
-            reply!(GetTimeEndpoint, 12_000_000u64);
+            reply!(GetTimeEndpoint, CLOCK_MS);
         } else if key_is::<GetStatusEndpoint>(&k) {
             let armed = fc.lock().unwrap().armed;
             reply!(
@@ -132,8 +141,9 @@ async fn run_fc(
                 }
             );
         } else if key_is::<ArmEndpoint>(&k) {
-            fc.lock().unwrap().armed = true;
             reply!(ArmEndpoint, ok);
+            let mut f = fc.lock().unwrap();
+            f.armed = !f.refuse_arm;
         } else if key_is::<DisarmEndpoint>(&k) {
             {
                 let mut f = fc.lock().unwrap();
@@ -220,6 +230,29 @@ async fn run_fc(
             let r: SetHeadingHoldReq = postcard::from_bytes(&frame.body).unwrap();
             fc.lock().unwrap().heading_cdeg = r.enabled.then_some(r.heading_cdeg);
             reply!(SetHeadingHoldEndpoint, ok);
+        } else if key_is::<GetNavEndpoint>(&k) {
+            let home_dist_m = fc.lock().unwrap().home_dist_m.unwrap_or(f32::NAN);
+            reply!(
+                GetNavEndpoint,
+                NavResp {
+                    available: true,
+                    status: 0,
+                    fix_age_ms: 0,
+                    pos_n_m: 0.0,
+                    pos_e_m: 0.0,
+                    home_dist_m,
+                    home_bearing_deg: 0.0,
+                    alt_rel_m: 0.0,
+                    track_error_m: 0.0,
+                    bank_demand_deg: 0.0,
+                }
+            );
+        } else if key_is::<StartAutotuneEndpoint>(&k) {
+            fc.lock().unwrap().autotune = Some(postcard::from_bytes(&frame.body).unwrap());
+            reply!(StartAutotuneEndpoint, ok);
+        } else if key_is::<AbortAutotuneEndpoint>(&k) {
+            fc.lock().unwrap().aborts += 1;
+            reply!(AbortAutotuneEndpoint, ok);
         }
         // Anything else goes unanswered: the tool times out, as with a
         // firmware that lacks the endpoint.
@@ -228,15 +261,19 @@ async fn run_fc(
 
 struct Rig {
     fc: Shared,
+    /// The fake device: aborting it drops the link, as a power cut does.
+    device: tokio::task::JoinHandle<()>,
     events: tokio::sync::mpsc::Sender<(u8, u16)>,
     client: RunningService<rmcp::RoleClient, ()>,
 }
 
 async fn rig(opts: Options) -> Rig {
+    // A probe that cannot exist: no test may attach to an aircraft on the bench.
+    elle_rpc_host::probe::set_selector("ffff:ffff:none".parse().unwrap());
     let (srv, host) = local_setup::<WireError>(64, "error");
     let fc: Shared = Arc::default();
     let (ev_tx, ev_rx) = tokio::sync::mpsc::channel(16);
-    tokio::spawn(run_fc(srv, fc.clone(), ev_rx));
+    let device = tokio::spawn(run_fc(srv, fc.clone(), ev_rx));
     let server = ElleMcp::with_client(opts, host).await.unwrap();
     let (a, b) = tokio::io::duplex(64 * 1024);
     tokio::spawn(async move {
@@ -246,6 +283,7 @@ async fn rig(opts: Options) -> Rig {
     let client = ().serve(b).await.unwrap();
     Rig {
         fc,
+        device,
         events: ev_tx,
         client,
     }
@@ -347,7 +385,9 @@ async fn reads_with_degrees_and_status() {
     assert_eq!(s["build"]["turn_comp"], json!("centripetal"));
     assert_eq!(s["build"]["accel_gate_g"], json!(null));
     assert_eq!(s["motors_allowed"], json!(false));
-    assert_eq!(s["uptime_s"], json!(12.0));
+    assert_eq!(s["clock_epoch_ms"], json!(CLOCK_MS));
+    let t = r.json("read", json!({"what": "time"})).await;
+    assert_eq!(t, json!({"clock_epoch_ms": CLOCK_MS}));
 }
 
 #[tokio::test]
@@ -399,12 +439,34 @@ async fn wait_for_sees_the_operator_act() {
 }
 
 #[tokio::test]
+async fn wait_for_waits_out_a_field_that_is_not_valid_yet() {
+    let r = rig(Options::default()).await;
+    let args = |timeout_s: f64| {
+        json!({"what": "nav", "field": "home_dist_m", "op": "lt", "value": 5,
+               "timeout_s": timeout_s, "rate_hz": 20})
+    };
+    let e = r.call("wait_for", args(0.3)).await.unwrap_err();
+    assert!(e.contains("timed out") && e.contains("null"), "{e}");
+    let fc = r.fc.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        fc.lock().unwrap().home_dist_m = Some(2.0);
+    });
+    let w = r.json("wait_for", args(3.0)).await;
+    assert_eq!(w["value"], json!(2.0));
+}
+
+#[tokio::test]
 async fn events_are_buffered_labelled_and_awaited() {
     let r = rig(Options::default()).await;
     r.events.send((3, 16)).await.unwrap();
     tokio::time::sleep(Duration::from_millis(100)).await;
     let ev = r.json("events", json!({})).await;
-    let first = &ev["events"][0];
+    // The server's own note marks where this link began.
+    let note = &ev["events"][0];
+    assert_eq!(note["code"], json!(null));
+    assert!(note["label"].as_str().unwrap().contains("link attached"));
+    let first = &ev["events"][1];
     assert_eq!(first["code"], json!(16));
     assert_eq!(first["label"], json!(elle_rpc_host::events::label(16)));
 
@@ -423,6 +485,45 @@ async fn events_are_buffered_labelled_and_awaited() {
         .await
         .unwrap_err();
     assert!(e.contains("no event"), "{e}");
+}
+
+#[tokio::test]
+async fn a_dropped_link_is_reported_not_waited_out() {
+    let r = rig(motors(60_000)).await;
+    r.call("arm", json!({"props_off_confirmed": true}))
+        .await
+        .unwrap();
+    let started = std::time::Instant::now();
+    let wait_event = json!({"codes": [46], "timeout_s": 20});
+    let wait_for =
+        json!({"what": "status", "field": "failsafe", "op": "eq", "value": 1, "timeout_s": 20});
+    let (e, w, ()) = tokio::join!(
+        r.call("wait_event", wait_event),
+        r.call("wait_for", wait_for),
+        async {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            r.device.abort();
+        }
+    );
+    for e in [e.unwrap_err(), w.unwrap_err()] {
+        assert!(e.contains("link lost"), "{e}");
+    }
+    assert!(started.elapsed() < Duration::from_secs(5));
+
+    let s = r.json("link_status", json!({})).await;
+    assert_eq!(s["connected"], json!(false));
+    assert!(s["error"].as_str().unwrap().contains("link lost"), "{s}");
+    let e = r.call("read", json!({"what": "status"})).await.unwrap_err();
+    assert!(e.contains("link lost"), "{e}");
+
+    // `connect` opens a new link (`rig` names no real probe) instead of keeping the dead one.
+    let e = r
+        .call("connect", json!({"timeout_s": 1}))
+        .await
+        .unwrap_err();
+    assert!(e.contains("could not connect"), "{e}");
+    let s = r.json("link_status", json!({})).await;
+    assert_eq!(s["armed_by_server"], json!(false));
 }
 
 #[tokio::test]
@@ -495,6 +596,30 @@ async fn arming_needs_props_off_and_throttle_is_capped() {
 }
 
 #[tokio::test]
+async fn an_arm_the_control_loop_refuses_is_not_reported_as_armed() {
+    let r = rig(motors(600)).await;
+    r.fc.lock().unwrap().refuse_arm = true;
+    let tx = r.events.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        tx.send((3, 18)).await.unwrap();
+    });
+    let e = r
+        .call("arm", json!({"props_off_confirmed": true}))
+        .await
+        .unwrap_err();
+    assert!(e.contains("NOT ARMED"), "{e}");
+    assert!(e.contains(elle_rpc_host::events::label(18)), "{e}");
+    let s = r.json("link_status", json!({})).await;
+    assert_eq!(s["armed"], json!(false));
+    // It could still arm late: the timer runs on, and disarms as ever.
+    assert_eq!(s["armed_by_server"], json!(true));
+    assert_eq!(r.fc.lock().unwrap().disarms, 0);
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(r.fc.lock().unwrap().disarms, 1);
+}
+
+#[tokio::test]
 async fn the_armed_timer_disarms_by_itself() {
     let r = rig(motors(400)).await;
     r.call("arm", json!({"props_off_confirmed": true}))
@@ -552,6 +677,26 @@ async fn heading_hold_wraps_to_plus_minus_180() {
         .unwrap();
         assert_eq!(r.fc.lock().unwrap().heading_cdeg, Some(cdeg), "{deg}°");
     }
+}
+
+#[tokio::test]
+async fn autotune_refuses_a_relay_out_of_range_but_never_an_abort() {
+    let r = rig(Options::default()).await;
+    let e = r
+        .call("autotune", json!({"action": "pitch", "relay_deg": 15}))
+        .await
+        .unwrap_err();
+    assert!(e.contains("1-10 degrees"), "{e}");
+    assert!(r.fc.lock().unwrap().autotune.is_none());
+    r.call("autotune", json!({"action": "abort", "relay_deg": 15}))
+        .await
+        .unwrap();
+    assert_eq!(r.fc.lock().unwrap().aborts, 1);
+    r.call("autotune", json!({"action": "pitch", "relay_deg": 3}))
+        .await
+        .unwrap();
+    let relay = r.fc.lock().unwrap().autotune.take().unwrap().relay_deg_x10;
+    assert_eq!(relay, 30);
 }
 
 #[tokio::test]

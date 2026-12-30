@@ -62,12 +62,12 @@ pub fn draw(f: &mut Frame, state: &AppState) {
 }
 
 fn draw_header(f: &mut Frame, area: Rect, state: &AppState) {
-    let armed = state.status.map(|s| s.armed).unwrap_or(false);
+    // Unknown (no status yet, stale, or no link) must never read as DISARMED.
+    let status = state.fresh_status();
 
-    let failsafe = state.status.map(|s| s.failsafe).unwrap_or(false);
+    let failsafe = status.map(|s| s.failsafe).unwrap_or(false);
 
-    let mode = state
-        .status
+    let mode = status
         .map(|s| format!("{:?}", s.mode))
         .unwrap_or_else(|| "---".into());
 
@@ -88,13 +88,17 @@ fn draw_header(f: &mut Frame, area: Rect, state: &AppState) {
         "DISCONNECTED"
     };
 
-    let armed_style = if armed {
-        Style::default().fg(Color::Red).add_modifier(Modifier::BOLD)
-    } else {
-        Style::default().fg(Color::Green)
+    let (armed_text, armed_style) = match status.map(|s| s.armed) {
+        Some(true) => (
+            "ARMED",
+            Style::default().fg(CRIT).add_modifier(Modifier::BOLD),
+        ),
+        Some(false) => ("DISARMED", Style::default().fg(OK)),
+        None => (
+            "ARMED ?",
+            Style::default().fg(WARN).add_modifier(Modifier::BOLD),
+        ),
     };
-
-    let armed_text = if armed { "ARMED" } else { "DISARMED" };
 
     let failsafe_span = if failsafe {
         Span::styled(
@@ -105,7 +109,7 @@ fn draw_header(f: &mut Frame, area: Rect, state: &AppState) {
         Span::raw("")
     };
 
-    let autotune_span = match state.status.map(|s| s.autotune_state).unwrap_or(0) {
+    let autotune_span = match status.map(|s| s.autotune_state).unwrap_or(0) {
         1 => Span::styled(
             " | AT PITCH",
             Style::default()
@@ -239,6 +243,12 @@ fn draw_main(f: &mut Frame, area: Rect, state: &AppState) {
 
     draw_telemetry(f, chunks[0], state);
     draw_rc_channels(f, chunks[1], state);
+    if !state.connected {
+        // The last values, not live ones.
+        for area in &chunks[..2] {
+            f.buffer_mut().set_style(*area, Style::default().fg(MUTED));
+        }
+    }
     draw_logs(f, chunks[2], state);
 }
 
@@ -632,12 +642,16 @@ fn draw_telemetry(f: &mut Frame, area: Rect, state: &AppState) {
             String::new()
         };
 
-        const POLE_PAIRS: u32 = 7; // 14-pole motor
+        // Mechanical RPM needs the airframe's motor: without it, plain eRPM.
+        let (pole_pairs, unit) = match state.pole_pairs {
+            Some(p) => (p, "RPM"),
+            None => (1, "eRPM"),
+        };
         let (engine_line, edt_line) = if let Some(e) = state.engine {
             let rpm_span = |u: &EngineUnit| {
                 if u.valid {
                     Span::styled(
-                        format!("{} RPM", u.erpm / POLE_PAIRS),
+                        format!("{} {unit}", u.erpm / pole_pairs),
                         Style::default().fg(Color::White),
                     )
                 } else {
@@ -645,12 +659,12 @@ fn draw_telemetry(f: &mut Frame, area: Rect, state: &AppState) {
                 }
             };
             let l_target = if e.left.target_erpm > 0 {
-                format!("\u{2192}{}", e.left.target_erpm / POLE_PAIRS)
+                format!("\u{2192}{}", e.left.target_erpm / pole_pairs)
             } else {
                 String::new()
             };
             let r_target = if e.right.target_erpm > 0 {
-                format!("\u{2192}{}", e.right.target_erpm / POLE_PAIRS)
+                format!("\u{2192}{}", e.right.target_erpm / pole_pairs)
             } else {
                 String::new()
             };
@@ -707,8 +721,9 @@ fn draw_telemetry(f: &mut Frame, area: Rect, state: &AppState) {
                 c.pitch_correction_cp as f32 / 10000.0,
                 c.roll_correction_cp as f32 / 10000.0,
             )),
+            // Mixer pulses: before the trim and the right servo's inversion.
             Line::from(format!(
-                "  Elevon L={} R={}  Eng L={} R={}",
+                "  Elevon mix L={} R={}  Eng L={} R={}",
                 c.elevon_left_us, c.elevon_right_us, c.engine_left_dshot, c.engine_right_dshot,
             )),
             engine_line,
@@ -1023,5 +1038,103 @@ mod tests {
             !last.contains('\u{2502}'),
             "command list should be dropped at this width: {last}"
         );
+    }
+
+    /// The telemetry panel's text, one row per line.
+    fn telemetry_text(state: &AppState) -> String {
+        let mut term = Terminal::new(TestBackend::new(120, 45)).unwrap();
+        term.draw(|f| draw_telemetry(f, f.area(), state)).unwrap();
+        let buf = term.backend().buffer().clone();
+        buf.content()
+            .chunks(120)
+            .map(|row| row.iter().map(|c| c.symbol()).collect::<String>() + "\n")
+            .collect()
+    }
+
+    fn controller_output() -> elle_rpc_icd::ControllerOutputResp {
+        elle_rpc_icd::ControllerOutputResp {
+            pitch_correction_cp: 0,
+            roll_correction_cp: 0,
+            pitch_setpoint_cdeg: 0,
+            roll_setpoint_cdeg: 0,
+            elevon_left_us: 1499,
+            elevon_right_us: 1499,
+            engine_left_dshot: 0,
+            engine_right_dshot: 0,
+            heading_hold_active: false,
+            heading_target_cdeg: 0,
+            heading_error_cdeg: 0,
+        }
+    }
+
+    #[test]
+    fn engine_rpm_uses_the_airframes_pole_pairs() {
+        let unit = EngineUnit {
+            erpm: 142_100,
+            throttle: 1498,
+            valid: true,
+            target_erpm: 142_100,
+            temperature: 40,
+            voltage_mv: 0,
+            current_ma: 0,
+        };
+        let mut state = AppState::new();
+        state.engine = Some(elle_rpc_icd::EngineResp {
+            left: unit,
+            right: unit,
+        });
+        state.controller_output = Some(controller_output());
+        for (platform, shown) in [
+            // This build's own platform name: the eagle's 6-pole motors.
+            (elle_config::PLATFORM_NAME, "47366 RPM\u{2192}47366"),
+            ("RP2350-Elle-Dart", "20300 RPM\u{2192}20300"),
+            ("something else", "142100 eRPM\u{2192}142100"),
+        ] {
+            state.pole_pairs = crate::tui::state::pole_pairs(platform.as_bytes());
+            let text = telemetry_text(&state);
+            assert!(text.contains(shown), "{platform}: {text}");
+        }
+    }
+
+    /// The header's armed text and its colour.
+    fn armed_shown(state: &AppState) -> (String, Color) {
+        let mut term = Terminal::new(TestBackend::new(120, 3)).unwrap();
+        term.draw(|f| draw_header(f, f.area(), state)).unwrap();
+        let buf = term.backend().buffer().clone();
+        let row: String = (0..120).map(|x| buf[(x, 1)].symbol()).collect();
+        let text = ["DISARMED", "ARMED ?", "ARMED"]
+            .into_iter()
+            .find(|t| row.contains(t))
+            .unwrap_or_else(|| panic!("no armed state: {row}"));
+        let x = row[..row.find(text).unwrap()].chars().count() as u16;
+        (text.to_string(), buf[(x, 1)].fg)
+    }
+
+    #[test]
+    fn an_unknown_armed_state_is_not_shown_as_disarmed() {
+        let unknown = ("ARMED ?".to_string(), WARN);
+        let mut state = AppState::new();
+        state.connected = true;
+        assert_eq!(armed_shown(&state), unknown, "no status yet");
+
+        let status = |armed| elle_rpc_icd::StatusResp {
+            armed,
+            failsafe: false,
+            mode: elle_rpc_icd::ControlMode::Manual,
+            imu_calibrated: true,
+            imu_error_count: 0,
+            rc_age_ms: 0,
+            autotune_state: 0,
+        };
+        state.set_status(status(false));
+        assert_eq!(armed_shown(&state), ("DISARMED".to_string(), OK));
+        state.set_status(status(true));
+        assert_eq!(armed_shown(&state), ("ARMED".to_string(), CRIT));
+
+        state.connected = false;
+        assert_eq!(armed_shown(&state), unknown, "link down");
+        state.connected = true;
+        state.status_at = std::time::Instant::now().checked_sub(std::time::Duration::from_secs(4));
+        assert_eq!(armed_shown(&state), unknown, "stale status");
     }
 }

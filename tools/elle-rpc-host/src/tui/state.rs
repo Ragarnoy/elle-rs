@@ -1,7 +1,7 @@
 //! TUI application state
 
 use std::collections::VecDeque;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Local};
 use elle_rpc_icd::*;
@@ -9,6 +9,8 @@ use elle_rpc_icd::*;
 const LOG_HISTORY: usize = 256;
 const ATTITUDE_HISTORY: usize = 60;
 const COMMAND_HISTORY: usize = 64;
+/// Older than this, a status no longer says whether the aircraft is armed.
+const STATUS_MAX_AGE: Duration = Duration::from_secs(3);
 
 /// A log line as displayed: the device event plus host-side arrival time and a
 /// repeat count for collapsed duplicates.
@@ -22,9 +24,14 @@ pub struct LogEntry {
 pub struct AppState {
     // Device info (polled)
     pub status: Option<StatusResp>,
+    /// When `status` was read.
+    pub status_at: Option<Instant>,
     pub attitude: Option<AttitudeResp>,
     pub performance: Option<PerformanceResp>,
     pub version: Option<VersionResp>,
+    /// Motor pole pairs of the connected airframe: mechanical RPM = eRPM / this.
+    /// `None` (unknown platform, firmware without build info) shows eRPM.
+    pub pole_pairs: Option<u32>,
 
     // Magnetometer
     pub magnetometer: Option<MagnetometerResp>,
@@ -91,13 +98,28 @@ pub struct EscView {
     pub settings: Option<elle_rpc_host::esc::Block>,
 }
 
+/// Motor pole pairs by `GetBuildInfo` platform name (`MOTOR_POLES` / 2 in
+/// `elle-config`, which this tool builds for one platform only).
+pub fn pole_pairs(platform: &[u8]) -> Option<u32> {
+    let name = String::from_utf8_lossy(platform);
+    if name.contains("Eagle") {
+        Some(3)
+    } else if name.contains("Dart") {
+        Some(7)
+    } else {
+        None
+    }
+}
+
 impl AppState {
     pub fn new() -> Self {
         Self {
             status: None,
+            status_at: None,
             attitude: None,
             performance: None,
             version: None,
+            pole_pairs: None,
             magnetometer: None,
             barometer: None,
             gnss: None,
@@ -140,6 +162,18 @@ impl AppState {
 
         self.attitude = Some(att);
         self.mark_poll_success();
+    }
+
+    pub fn set_status(&mut self, s: StatusResp) {
+        self.status = Some(s);
+        self.status_at = Some(Instant::now());
+        self.mark_poll_success();
+    }
+
+    /// The status, while the link is up and it is recent; `None` when unknown.
+    pub fn fresh_status(&self) -> Option<StatusResp> {
+        let recent = self.status_at.is_some_and(|t| t.elapsed() < STATUS_MAX_AGE);
+        self.status.filter(|_| self.connected && recent)
     }
 
     pub fn push_controller_output(&mut self, c: ControllerOutputResp) {

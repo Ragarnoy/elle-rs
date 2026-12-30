@@ -21,6 +21,11 @@ Two modes:
   `level-cal {start|clear|status}`, `esc {mode|enter|exit|connect|show|set|backup|restore|melody|run}`
   (see [ESC configuration](#esc-configuration)).
 
+With one debug probe attached the tool uses it. With several it refuses and lists them
+(the wrong one could arm or flash the other aircraft): name one with
+`--probe VID:PID[:SERIAL]`, in every mode (`elle --probe … direct arm`, or in `args` in
+`.mcp.json`), or with `PROBE_RS_PROBE`, which `cargo run` (probe-rs) reads too.
+
 Arming, calibration, autotune and the event codes shown in the Logs panel are explained
 in [`docs/OPERATIONS.md`](../../docs/OPERATIONS.md).
 
@@ -38,13 +43,24 @@ To use it, copy `mcp.example.json` to `.mcp.json` at the repo root (Claude
 Code asks before starting it), then ask for `connect`. Connecting takes up to
 ~20 s (probe attach, RTT scan, the firmware's first reply); `connect` and the
 reattach after `build_and_flash` / `reset_target` retry every stage for 30 s
-(`timeout_s` up to 120) and report how long each took (`connect_timing`).
+(`timeout_s` up to 120) and report how long each took (`connect_timing`). When the
+board loses power or the probe goes, tools answer `link lost` and `connect` attaches
+again. `events` starts each link with a `link attached` note: events queued since boot,
+before the link was up, follow it.
+
+The firmware acknowledges a command once it is queued, so commands answer `requested`:
+the control loop may still refuse one (events 18, 63, 152, 171, 172, 178), or drop it
+without an event. No event: a `beep` while armed or in ESC-config mode, an `autotune`
+run that cannot start (not armed, Manual, or one already running; event 90 means it
+started), and `set_throttle`, `set_elevons` and `set_mode` on an `rpc-rc` build. Check
+those with `read status` / `read controller`.
 
 **Engines are off limits by default.** `arm` and `set_throttle` refuse unless
 the server is started with `--dangerously-allow-motors` (add it to `args` in
 `.mcp.json` yourself, for a props-off session). Even then:
 
-- `arm` needs `props_off_confirmed: true`;
+- `arm` needs `props_off_confirmed: true`, and fails unless the firmware then reports
+  armed (the armed timer runs either way);
 - throttle is capped (`--max-throttle`, 30 %);
 - an armed timer (`--max-armed-s`, 60 s) commands throttle 0 and disarms unless
   `extend_armed` renews it;
@@ -158,14 +174,17 @@ above zero (event 18).
 Values are health-coloured where a threshold is meaningful (satellites, HDOP, ESC
 temperature, control-loop time against the loop period (5 ms at 200 Hz, read from `elle-config`), RC age against the
 firmware's warning/timeout staging). Missing data is dimmed rather than shown at full
-brightness.
+brightness, and so are the last values once the link has dropped. The armed state reads
+`ARMED ?` until a status has been read, once it is over 3 s old, and without a link.
+Engine speed is mechanical RPM for the airframe `GetBuildInfo` names, else eRPM. The
+`Elevon mix` pulses are the mixer's, before the trim.
 
 Keys: `Enter` run · `Tab` complete · `↑↓` history · `Esc` clear · `^C`/`^D` quit.
 Commands come from the `COMMANDS` table in `src/tui/commands.rs` — adding an entry
 there updates tab completion, `help`, and the help bar together.
 
 Poll rates: attitude and controller 10 Hz, RC 20 Hz, mag and engine 5 Hz, baro and
-GNSS 1 Hz, status 0.5 Hz; UI redraw 10 Hz.
+GNSS 1 Hz, status 2 Hz; UI redraw 10 Hz.
 
 ## Artificial horizon
 

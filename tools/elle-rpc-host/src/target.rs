@@ -10,9 +10,8 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
+use probe_rs::Session;
 use probe_rs::flashing::{ElfLoader, ElfOptions, download_file};
-use probe_rs::probe::list::Lister;
-use probe_rs::{Permissions, Session};
 use serde::Serialize;
 
 use crate::probe;
@@ -57,19 +56,31 @@ impl Build {
         self.features.iter().any(|f| f == "rpc-control")
     }
 
-    /// Run cargo; the ELF path on success, cargo's last lines on failure.
-    pub fn run(&self) -> Result<PathBuf> {
+    /// Where cargo writes: named explicitly, so a `CARGO_TARGET_DIR` or a user
+    /// cargo config cannot put the new ELF elsewhere and leave an old one here.
+    fn target_dir() -> PathBuf {
+        repo_root().join("target")
+    }
+
+    fn command(&self) -> Command {
         let mut cmd = Command::new(std::env::var("CARGO").unwrap_or_else(|_| "cargo".into()));
         cmd.current_dir(repo_root())
             .args(["build", "--release", "-p"])
-            .arg(format!("elle-{}", self.airframe.name()));
+            .arg(format!("elle-{}", self.airframe.name()))
+            .arg("--target-dir")
+            .arg(Self::target_dir());
         if self.no_default_features {
             cmd.arg("--no-default-features");
         }
         if !self.features.is_empty() {
             cmd.arg("--features").arg(self.features.join(","));
         }
-        let out = cmd.output().context("running cargo")?;
+        cmd
+    }
+
+    /// Run cargo; the ELF path on success, cargo's last lines on failure.
+    pub fn run(&self) -> Result<PathBuf> {
+        let out = self.command().output().context("running cargo")?;
         if !out.status.success() {
             let err = String::from_utf8_lossy(&out.stderr);
             let tail: Vec<&str> = err.lines().rev().take(30).collect();
@@ -78,23 +89,15 @@ impl Build {
                 tail.into_iter().rev().collect::<Vec<_>>().join("\n")
             );
         }
-        Ok(repo_root()
-            .join("target/thumbv8m.main-none-eabihf/release")
+        Ok(Self::target_dir()
+            .join("thumbv8m.main-none-eabihf/release")
             .join(self.airframe.name()))
     }
 }
 
-fn open_session() -> Result<Session> {
-    let probes = Lister::new().list_all();
-    let Some(p) = probes.first() else {
-        bail!("No debug probes found");
-    };
-    Ok(p.open()?.attach("RP235x", Permissions::default())?)
-}
-
 /// Write `elf` to the target's flash and reset it.
 pub fn flash(elf: &Path) -> Result<()> {
-    let mut session = open_session()?;
+    let mut session = probe::open_session()?;
     download_file(&mut session, elf, ElfLoader(ElfOptions::default()))
         .with_context(|| format!("flashing {}", elf.display()))?;
     session.core(0)?.reset()?;
@@ -103,7 +106,7 @@ pub fn flash(elf: &Path) -> Result<()> {
 
 /// Reset the target (the firmware reboots; the probe is released afterwards).
 pub fn reset() -> Result<()> {
-    open_session()?.core(0)?.reset()?;
+    probe::open_session()?.core(0)?.reset()?;
     Ok(())
 }
 
@@ -252,5 +255,23 @@ fn read_defmt(
                 Err(defmt_decoder::DecodeError::Malformed) => {}
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cargo_builds_where_the_elf_is_read() {
+        let b = Build {
+            airframe: Airframe::Dart,
+            no_default_features: true,
+            features: vec!["rpc-control".into(), "gnss".into()],
+        };
+        let cmd = b.command();
+        let args: Vec<_> = cmd.get_args().collect();
+        let dir = args.iter().position(|a| *a == "--target-dir").unwrap() + 1;
+        assert_eq!(Path::new(args[dir]), Build::target_dir());
     }
 }

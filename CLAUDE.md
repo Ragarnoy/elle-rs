@@ -304,7 +304,7 @@ TUI dashboard (default) or `direct <cmd>`. `esc.rs` (ESC configuration: settings
 `wire.rs` (tokio ↔ HostClient), `tui/` (event loop, state, ui, commands), `direct.rs`
 (one-shot commands; holds the link with 100 ms pings after commands that leave
 something moving). Event code labels: `src/events.rs` `label()` — add one for every
-new `EVT_*`. Poll rates: attitude 10 Hz, status 0.5 Hz, mag 5 Hz, baro 1 Hz, GNSS 1 Hz,
+new `EVT_*`. Poll rates: attitude 10 Hz, status 2 Hz, mag 5 Hz, baro 1 Hz, GNSS 1 Hz,
 engine 5 Hz, RC 20 Hz, controller output 10 Hz.
 
 ### GNSS (`elle-hardware/src/gnss.rs`)

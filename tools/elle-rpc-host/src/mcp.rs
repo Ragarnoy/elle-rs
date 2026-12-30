@@ -11,6 +11,7 @@
 //! firmware fails safe 300 ms after the host goes quiet in pure RPC builds),
 //! and it disarms before disconnecting or exiting.
 
+use std::borrow::Cow;
 use std::collections::VecDeque;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -29,7 +30,7 @@ use tokio::sync::Mutex;
 use tokio::task::JoinHandle;
 use tokio::time::timeout;
 
-use crate::link::Link;
+use crate::link::{EVENT_DEPTH, EventSub, Link};
 
 /// How long one RPC request may take.
 const REQ_TIMEOUT: Duration = Duration::from_secs(2);
@@ -70,15 +71,16 @@ impl Default for Options {
     }
 }
 
-/// One firmware event, as buffered.
+/// One firmware event, as buffered. A note from the server itself (link
+/// attached, events lost) has no level and no code.
 #[derive(Clone, Debug, Serialize)]
 struct Event {
     seq: u64,
     /// Milliseconds since the server started.
     t_ms: u64,
-    level: u8,
-    code: u16,
-    label: &'static str,
+    level: Option<u8>,
+    code: Option<u16>,
+    label: Cow<'static, str>,
 }
 
 #[derive(Default)]
@@ -93,6 +95,18 @@ struct Connected {
     link: Option<Link>,
     events: JoinHandle<()>,
 }
+
+impl Connected {
+    /// False once the probe or the target went away: the RTT worker stops and
+    /// the client closes, for good.
+    fn alive(&self) -> bool {
+        !self.client.is_closed() && self.link.as_ref().is_none_or(Link::alive)
+    }
+}
+
+/// Said by every tool once the link has dropped.
+const LINK_LOST: &str = "link lost (probe unplugged, or the board reset or lost power): call \
+                         `connect` to reattach";
 
 struct Inner {
     opts: Options,
@@ -154,7 +168,8 @@ pub enum Source {
     Rc,
     /// Per-engine eRPM, throttle, targets, telemetry.
     Engine,
-    /// Controller output: setpoints, corrections, elevon pulses, heading hold.
+    /// Controller output: setpoints, corrections, heading hold, and the
+    /// elevons' mixer pulses (`elevon_*_us`: before trim, not the written ones).
     Controller,
     /// Control loop and IMU timing (performance-monitoring builds).
     Perf,
@@ -164,7 +179,8 @@ pub enum Source {
     MagCal,
     /// Level calibration mount offsets.
     LevelCal,
-    /// Firmware uptime, µs.
+    /// The firmware's clock, Unix ms. Every boot sets it back to the build
+    /// time, so it is not an uptime.
     Time,
     /// Firmware version.
     Version,
@@ -354,7 +370,7 @@ pub enum AutotuneAction {
 #[derive(Deserialize, JsonSchema)]
 pub struct AutotuneReq {
     pub action: AutotuneAction,
-    /// Relay amplitude, degrees (pitch/roll; default 5).
+    /// Relay amplitude, degrees (pitch/roll; 1-10, default 5).
     #[serde(default)]
     pub relay_deg: Option<f64>,
     /// Cycles to measure (pitch/roll; default 6, max 14).
@@ -583,9 +599,11 @@ fn to_text(v: &Value) -> ToolResult {
     serde_json::to_string_pretty(v).map_err(|e| e.to_string())
 }
 
+/// The firmware acknowledges a command once it is queued, before its control
+/// loop has acted on (or refused) it: never more than "requested".
 fn ack(a: AckResp) -> ToolResult {
     if a.success {
-        Ok("ok".to_string())
+        Ok("requested".to_string())
     } else {
         Err(format!(
             "refused by the firmware (error code {})",
@@ -622,6 +640,13 @@ fn field(v: &Value, path: &str) -> Option<f64> {
     let mut all = Vec::new();
     numeric_fields(v, "", &mut all);
     all.into_iter().find(|(p, _)| p == path).map(|(_, x)| x)
+}
+
+/// Whether `path` names a field that has no value yet: a NaN reads as null.
+fn is_null(v: &Value, path: &str) -> bool {
+    let pointer = path.replace(['.', '['], "/").replace(']', "");
+    v.pointer(&format!("/{pointer}"))
+        .is_some_and(Value::is_null)
 }
 
 fn compare(x: f64, op: Op, v: f64) -> bool {
@@ -688,7 +713,7 @@ async fn read_source(client: &HostClient<WireError>, what: Source) -> Result<Val
         Source::Ulog => jv(&req::<GetULogInfoEndpoint>(client, &()).await?),
         Source::MagCal => jv(&req::<GetMagCalEndpoint>(client, &()).await?),
         Source::LevelCal => jv(&req::<GetLevelCalEndpoint>(client, &()).await?),
-        Source::Time => json!({ "uptime_us": req::<GetTimeEndpoint>(client, &()).await? }),
+        Source::Time => json!({ "clock_epoch_ms": req::<GetTimeEndpoint>(client, &()).await? }),
         Source::Version => jv(&req::<GetVersionEndpoint>(client, &()).await?),
         Source::Build => {
             let b = req::<GetBuildInfoEndpoint>(client, &()).await?;
@@ -760,26 +785,27 @@ impl ElleMcp {
     /// A server already connected through `client` (tests: a fake device).
     pub async fn with_client(opts: Options, client: HostClient<WireError>) -> Result<Self, String> {
         let s = Self::new(opts);
-        s.attach(client, None).await?;
+        let events = client
+            .subscribe_multi::<LogTopic>(EVENT_DEPTH)
+            .await
+            .map_err(|e| format!("event subscription failed: {e:?}"))?;
+        s.attach(client, events, None).await;
         Ok(s)
     }
 
-    async fn attach(
-        &self,
-        client: HostClient<WireError>,
-        link: Option<Link>,
-    ) -> Result<(), String> {
-        let mut sub = client
-            .subscribe_multi::<LogTopic>(64)
-            .await
-            .map_err(|e| format!("event subscription failed: {e:?}"))?;
+    async fn attach(&self, client: HostClient<WireError>, mut sub: EventSub, link: Option<Link>) {
+        self.inner.push_note(
+            "link attached: the first events after this may have been queued since boot".into(),
+        );
         let inner = self.inner.clone();
         let events = tokio::spawn(async move {
             loop {
                 match sub.recv().await {
                     Ok(msg) => inner.push_event(msg.level, msg.code),
                     // Lost some to a slow consumer: keep the rest.
-                    Err(postcard_rpc::host_client::MultiSubRxError::Lagged(_)) => {}
+                    Err(postcard_rpc::host_client::MultiSubRxError::Lagged(n)) => {
+                        inner.push_note(format!("{n} events lost here (reader too slow)").into());
+                    }
                     Err(_) => return,
                 }
             }
@@ -789,17 +815,14 @@ impl ElleMcp {
             link,
             events,
         });
-        Ok(())
     }
 
     async fn client(&self) -> Result<HostClient<WireError>, String> {
-        self.inner
-            .conn
-            .lock()
-            .await
-            .as_ref()
-            .map(|c| c.client.clone())
-            .ok_or_else(|| "not connected: call `connect` first".to_string())
+        match self.inner.conn.lock().await.as_ref() {
+            Some(c) if c.alive() => Ok(c.client.clone()),
+            Some(_) => Err(LINK_LOST.to_string()),
+            None => Err("not connected: call `connect` first".to_string()),
+        }
     }
 
     /// Disarm (if this server armed) and release the probe. Called on exit.
@@ -832,7 +855,7 @@ impl ElleMcp {
     /// be enumerating, the firmware still booting). How long each stage took.
     async fn open_link(&self, limit: Duration) -> Result<Value, String> {
         let started = Instant::now();
-        let link = tokio::task::spawn_blocking(move || Link::connect_within(Some(limit)))
+        let mut link = tokio::task::spawn_blocking(move || Link::connect_within(Some(limit)))
             .await
             .map_err(|e| e.to_string())?
             .map_err(|e| format!("no RTT link within {} s: {e:#}", limit.as_secs()))?;
@@ -859,7 +882,8 @@ impl ElleMcp {
             }
             tokio::time::sleep(Duration::from_millis(200)).await;
         }
-        self.attach(client, Some(link)).await?;
+        let events = link.events.take().expect("fresh link");
+        self.attach(client, events, Some(link)).await;
         Ok(json!({
             "rtt_attached_s": (rtt_s * 10.0).round() / 10.0,
             "first_reply_s": (started.elapsed().as_secs_f64() * 10.0).round() / 10.0,
@@ -994,6 +1018,14 @@ impl ElleMcp {
 
 impl Inner {
     fn push_event(&self, level: u8, code: u16) {
+        self.push(Some(level), Some(code), crate::events::label(code).into());
+    }
+
+    fn push_note(&self, text: Cow<'static, str>) {
+        self.push(None, None, text);
+    }
+
+    fn push(&self, level: Option<u8>, code: Option<u16>, label: Cow<'static, str>) {
         let mut log = self
             .events
             .lock()
@@ -1004,7 +1036,7 @@ impl Inner {
             t_ms: self.started.elapsed().as_millis() as u64,
             level,
             code,
-            label: crate::events::label(code),
+            label,
         };
         log.events.push_back(e);
         while log.events.len() > EVENT_LOG_LEN {
@@ -1019,7 +1051,9 @@ impl Inner {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         log.events
             .iter()
-            .filter(|e| e.seq > since && (codes.is_empty() || codes.contains(&e.code)))
+            .filter(|e| {
+                e.seq > since && (codes.is_empty() || e.code.is_some_and(|c| codes.contains(&c)))
+            })
             .cloned()
             .collect()
     }
@@ -1038,11 +1072,15 @@ impl ElleMcp {
         description = "Attach to the debug probe and the firmware's RPC link (RPC builds: \
         rpc-control or rpc-control,rpc-rc). Takes up to ~20 s (probe attach, RTT scan, first \
         reply); retries every stage until `timeout_s` (default 30). Returns how long it took. \
-        No-op when already connected. The probe has one owner: the TUI cannot run at the same time."
+        No-op while the link is up; a dropped link is replaced. The probe has one owner: the TUI cannot run at the same time."
     )]
     async fn connect(&self, Parameters(r): Parameters<ConnectReq>) -> ToolResult {
-        if self.inner.conn.lock().await.is_some() {
-            return self.link_status().await;
+        let held = self.inner.conn.lock().await.as_ref().map(Connected::alive);
+        match held {
+            Some(true) => return self.link_status().await,
+            // Its armed timer and ESC backups end with it.
+            Some(false) => self.shutdown().await,
+            None => {}
         }
         // A defmt session (flight build) holds the probe: release it first.
         if let Some(mut d) = self.inner.defmt.lock().await.take() {
@@ -1058,6 +1096,12 @@ impl ElleMcp {
         let mut status: Value =
             serde_json::from_str(&self.link_status().await?).map_err(|e| e.to_string())?;
         status["connect_timing"] = timing;
+        if status["armed"] == json!(true) {
+            status["warning"] = json!(
+                "the firmware reports armed, and no armed timer of this server covers it \
+                 (armed over RC, or over RPC on an earlier link): `disarm` stops the engines"
+            );
+        }
         to_text(&status)
     }
 
@@ -1071,11 +1115,14 @@ impl ElleMcp {
     }
 
     #[tool(
-        description = "Whether the link is up, the firmware version and uptime, events \
-        buffered, whether this server has the engines armed, and what the server allows."
+        description = "Whether the link is up, the firmware version and clock (Unix ms, set \
+        back to the build time at every boot: lower than before means a reboot), events \
+        buffered, whether the firmware reports armed (`armed`), whether this server's armed \
+        timer is running (`armed_by_server`), and what the server allows."
     )]
     async fn link_status(&self) -> ToolResult {
-        let connected = self.inner.conn.lock().await.is_some();
+        let held = self.inner.conn.lock().await.as_ref().map(Connected::alive);
+        let connected = held == Some(true);
         let defmt = self
             .inner
             .defmt
@@ -1093,18 +1140,24 @@ impl ElleMcp {
             "armed_by_server": self.inner.armed.lock().await.is_some(),
             "last_event_seq": self.inner.last_seq(),
         });
+        if held == Some(false) {
+            j["error"] = json!(LINK_LOST);
+        }
         if connected {
             let client = self.client().await?;
             match read_source(&client, Source::Version).await {
                 Ok(v) => j["firmware_version"] = v,
                 Err(e) => j["error"] = json!(e),
             }
+            if let Ok(s) = read_source(&client, Source::Status).await {
+                j["armed"] = s["armed"].clone();
+            }
             // Older firmware has no build info: leave it out.
             if let Ok(b) = read_source(&client, Source::Build).await {
                 j["build"] = b;
             }
             if let Ok(t) = read_source(&client, Source::Time).await {
-                j["uptime_s"] = json!(t["uptime_us"].as_f64().unwrap_or(0.0) / 1e6);
+                j["clock_epoch_ms"] = t["clock_epoch_ms"].clone();
             }
         }
         to_text(&j)
@@ -1165,40 +1218,51 @@ impl ElleMcp {
     #[tool(
         description = "Poll a source until a field meets a condition (e.g. attitude \
         pitch_deg gt 15 while the operator tilts the nose up). Returns the value and how long \
-        it took, or an error on timeout with the last value seen."
+        it took, or an error on timeout with the last value seen. A null field (not valid yet, \
+        e.g. GNSS accuracy before a fix) is waited out."
     )]
     async fn wait_for(&self, Parameters(r): Parameters<WaitForReq>) -> ToolResult {
         let client = self.client().await?;
         let started = Instant::now();
         let end = started + limit_secs(r.timeout_s);
         let mut ticker = tokio::time::interval(period(r.rate_hz));
-        let mut last = None;
+        let mut last = "nothing read".to_string();
         while Instant::now() < end {
             ticker.tick().await;
             let Ok(v) = read_source(&client, r.what).await else {
+                if client.is_closed() {
+                    return Err(LINK_LOST.to_string());
+                }
                 continue;
             };
             let Some(x) = field(&v, &r.field) else {
+                if is_null(&v, &r.field) {
+                    last = "null (not valid)".to_string();
+                    continue;
+                }
                 return Err(format!(
                     "no numeric field `{}` in {:?}: {}",
                     r.field, r.what, v
                 ));
             };
-            last = Some(x);
+            last = x.to_string();
             if compare(x, r.op, r.value) {
                 return to_text(&json!({"met": true, "value": x,
                     "after_s": started.elapsed().as_secs_f64()}));
             }
         }
         Err(format!(
-            "timed out after {:.1} s; last {} = {:?}",
+            "timed out after {:.1} s; last {} = {}",
             r.timeout_s, r.field, last
         ))
     }
 
     #[tool(
-        description = "Firmware events buffered since connecting (numeric codes with labels, \
-        docs/OPERATIONS.md#event-codes). Each has a sequence number for `since_seq`."
+        description = "Firmware events buffered since the server started (numeric codes with \
+        labels, docs/OPERATIONS.md#event-codes). Each has a sequence number for `since_seq`. An \
+        entry with a null code is the server's own note: `link attached` (events before it are \
+        from an earlier link or boot; those right after it may have been queued since boot, \
+        stamped with the attach time), or events lost."
     )]
     async fn events(&self, Parameters(r): Parameters<EventsReq>) -> ToolResult {
         let mut ev = self.inner.events_after(r.since_seq, &r.codes);
@@ -1214,12 +1278,16 @@ impl ElleMcp {
         engaged). By default only events after this call; pass since_seq to include earlier ones."
     )]
     async fn wait_event(&self, Parameters(r): Parameters<WaitEventReq>) -> ToolResult {
-        self.client().await?;
+        let client = self.client().await?;
         let since = r.since_seq.unwrap_or_else(|| self.inner.last_seq());
         let end = Instant::now() + limit_secs(r.timeout_s);
         loop {
-            if let Some(e) = self.inner.events_after(since, &r.codes).into_iter().next() {
+            let new = self.inner.events_after(since, &r.codes);
+            if let Some(e) = new.into_iter().find(|e| e.code.is_some()) {
                 return to_text(&json!(e));
+            }
+            if client.is_closed() {
+                return Err(LINK_LOST.to_string());
             }
             if Instant::now() >= end {
                 return Err(format!(
@@ -1394,7 +1462,8 @@ impl ElleMcp {
         description = "Arm the engines (props off only). Refused unless the server runs with \
         --dangerously-allow-motors and props_off_confirmed is true. Starts the armed timer: the \
         server commands throttle 0 and disarms when it expires (see link_status); \
-        `extend_armed` renews it."
+        `extend_armed` renews it. Fails unless the firmware then reports armed; the timer runs \
+        either way."
     )]
     async fn arm(&self, Parameters(r): Parameters<ArmReq>) -> ToolResult {
         if !self.inner.opts.allow_motors {
@@ -1416,7 +1485,9 @@ impl ElleMcp {
             g.task.abort();
         }
         let client = self.client().await?;
+        let since = self.inner.last_seq();
         ack(req::<ArmEndpoint>(&client, &()).await?)?;
+        let status = client.clone();
         let deadline = Arc::new(std::sync::Mutex::new(
             Instant::now() + self.inner.opts.max_armed,
         ));
@@ -1438,6 +1509,20 @@ impl ElleMcp {
             }
         });
         *self.inner.armed.lock().await = Some(ArmedGuard { deadline, task });
+        // The timer stays on whatever this says: a busy loop may arm late.
+        let outcome = crate::arm::outcome(&status).await;
+        if outcome != crate::arm::Outcome::Armed {
+            let why = self
+                .inner
+                .events_after(since, &crate::arm::REFUSED_EVENTS)
+                .into_iter()
+                .filter_map(|e| Some(format!(" Event {}: {}.", e.code?, e.label)))
+                .collect::<String>();
+            return Err(format!(
+                "{}.{why} The armed timer keeps running until `disarm`",
+                outcome.text()
+            ));
+        }
         Ok(format!(
             "armed; the server disarms in {:.0} s unless extend_armed",
             self.inner.opts.max_armed.as_secs_f64()
@@ -1462,7 +1547,7 @@ impl ElleMcp {
 
     #[tool(
         description = "Set engine throttle, percent. Needs --dangerously-allow-motors and \
-        an `arm` from this server; capped (see link_status)."
+        an `arm` from this server; capped (see link_status). Pure RPC builds; ignored with rpc-rc."
     )]
     async fn set_throttle(&self, Parameters(r): Parameters<ThrottleReq>) -> ToolResult {
         if !self.inner.opts.allow_motors {
@@ -1516,7 +1601,9 @@ impl ElleMcp {
         with rpc-rc). Works disarmed: surface checks. Disarmed, the surfaces return to center \
         ~0.3 s after the call (host failsafe) unless `hold_s` keeps the link up that many \
         seconds (max 120). A new call, disarm, emergency_stop, arm or losing the link ends the \
-        hold. `read controller` gives the pulses actually written."
+        hold. `read controller` shows the command landed, but its elevon_*_us are the mixer's \
+        pulses, not the written ones: written left = elevon_left_us + left trim, written right = \
+        3000 - elevon_right_us + right trim. In failsafe they are the trimmed centers instead."
     )]
     async fn set_elevons(&self, Parameters(r): Parameters<ElevonsReq>) -> ToolResult {
         self.cancel_elevon_hold().await;
@@ -1613,9 +1700,15 @@ impl ElleMcp {
     )]
     async fn autotune(&self, Parameters(r): Parameters<AutotuneReq>) -> ToolResult {
         let client = self.client().await?;
+        // Only a run uses the relay: a bad value must never hold up an abort.
+        let relay_deg = match r.action {
+            AutotuneAction::Pitch | AutotuneAction::Roll => r.relay_deg.unwrap_or(5.0),
+            _ => 5.0,
+        };
+        let relay_deg_x10 = crate::pid::relay_deg_x10(relay_deg as f32)?;
         let start = |axis| StartAutotuneReq {
             axis,
-            relay_deg_x10: (r.relay_deg.unwrap_or(5.0) * 10.0).clamp(0.0, 255.0) as u8,
+            relay_deg_x10,
             num_cycles: r.cycles.unwrap_or(6),
             rule: 0,
         };
@@ -1677,7 +1770,7 @@ impl ElleMcp {
             "next": if mode == EscBootMode::EscConfig {
                 "esc_connect each engine; the ESCs wait in their bootloader"
             } else {
-                "normal boot: check events 160-165 are absent"
+                "normal boot: check events 160-165 are absent after the last `link attached`"
             },
         }))
     }
@@ -1979,6 +2072,11 @@ impl ServerHandler for ElleMcp {
                 "Elle flight controller over the debug probe. Call `connect` first (RPC builds). \
              Use `read`, `sample`, `wait_for`, `events` and `wait_event` to run TEST_PLAN.md rows: \
              ask the operator for physical actions (tilt, switches, TX off), then verify. \
+             A command answers `requested` once queued; the control loop may still refuse it \
+             (events 18, 63, 152, 171, 172, 178) or drop it without an event: check with `read`. \
+             No event: a `beep` refused while armed or in ESC-config mode; an `autotune` run \
+             refused (not armed, Manual, or one already running; event 90 means it started); \
+             `set_throttle`, `set_elevons` and `set_mode`, which rpc-rc builds ignore. \
              Engines are off limits unless link_status says motors_allowed; never spin engines \
              without the operator confirming props are off. ESC EEPROM writes (`esc_set`, \
              `esc_melody`, `esc_restore`) are off limits unless link_status says esc_write_allowed; take an \
