@@ -354,7 +354,7 @@ pub enum AutotuneAction {
 #[derive(Deserialize, JsonSchema)]
 pub struct AutotuneReq {
     pub action: AutotuneAction,
-    /// Relay amplitude, degrees (pitch/roll; default 5).
+    /// Relay amplitude, degrees (pitch/roll; 1-10, default 5).
     #[serde(default)]
     pub relay_deg: Option<f64>,
     /// Cycles to measure (pitch/roll; default 6, max 14).
@@ -1613,9 +1613,15 @@ impl ElleMcp {
     )]
     async fn autotune(&self, Parameters(r): Parameters<AutotuneReq>) -> ToolResult {
         let client = self.client().await?;
+        // Only a run uses the relay: a bad value must never hold up an abort.
+        let relay_deg = match r.action {
+            AutotuneAction::Pitch | AutotuneAction::Roll => r.relay_deg.unwrap_or(5.0),
+            _ => 5.0,
+        };
+        let relay_deg_x10 = crate::pid::relay_deg_x10(relay_deg as f32)?;
         let start = |axis| StartAutotuneReq {
             axis,
-            relay_deg_x10: (r.relay_deg.unwrap_or(5.0) * 10.0).clamp(0.0, 255.0) as u8,
+            relay_deg_x10,
             num_cycles: r.cycles.unwrap_or(6),
             rule: 0,
         };

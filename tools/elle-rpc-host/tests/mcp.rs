@@ -28,6 +28,8 @@ struct Fc {
     pings: u32,
     disarms: u32,
     heading_cdeg: Option<i16>,
+    autotune: Option<StartAutotuneReq>,
+    aborts: u32,
     /// The fake ESC's 192-byte settings, and how often it was written.
     esc_eeprom: Vec<u8>,
     esc_writes: u32,
@@ -220,6 +222,12 @@ async fn run_fc(
             let r: SetHeadingHoldReq = postcard::from_bytes(&frame.body).unwrap();
             fc.lock().unwrap().heading_cdeg = r.enabled.then_some(r.heading_cdeg);
             reply!(SetHeadingHoldEndpoint, ok);
+        } else if key_is::<StartAutotuneEndpoint>(&k) {
+            fc.lock().unwrap().autotune = Some(postcard::from_bytes(&frame.body).unwrap());
+            reply!(StartAutotuneEndpoint, ok);
+        } else if key_is::<AbortAutotuneEndpoint>(&k) {
+            fc.lock().unwrap().aborts += 1;
+            reply!(AbortAutotuneEndpoint, ok);
         }
         // Anything else goes unanswered: the tool times out, as with a
         // firmware that lacks the endpoint.
@@ -552,6 +560,26 @@ async fn heading_hold_wraps_to_plus_minus_180() {
         .unwrap();
         assert_eq!(r.fc.lock().unwrap().heading_cdeg, Some(cdeg), "{deg}°");
     }
+}
+
+#[tokio::test]
+async fn autotune_refuses_a_relay_out_of_range_but_never_an_abort() {
+    let r = rig(Options::default()).await;
+    let e = r
+        .call("autotune", json!({"action": "pitch", "relay_deg": 15}))
+        .await
+        .unwrap_err();
+    assert!(e.contains("1-10 degrees"), "{e}");
+    assert!(r.fc.lock().unwrap().autotune.is_none());
+    r.call("autotune", json!({"action": "abort", "relay_deg": 15}))
+        .await
+        .unwrap();
+    assert_eq!(r.fc.lock().unwrap().aborts, 1);
+    r.call("autotune", json!({"action": "pitch", "relay_deg": 3}))
+        .await
+        .unwrap();
+    let relay = r.fc.lock().unwrap().autotune.take().unwrap().relay_deg_x10;
+    assert_eq!(relay, 30);
 }
 
 #[tokio::test]

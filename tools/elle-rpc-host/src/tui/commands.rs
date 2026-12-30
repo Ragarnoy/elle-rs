@@ -334,10 +334,7 @@ pub async fn execute(input: &str, client: &HostClient<WireError>) -> CommandResu
         }
         Some("autotune") => {
             if parts.len() < 2 {
-                return CommandResult::Err(
-                    "Usage: autotune <pitch|roll> [relay_deg] [cycles] [tl|zn|so] | autotune abort"
-                        .into(),
-                );
+                return CommandResult::Err(AUTOTUNE_USAGE.into());
             }
             match parts[1].to_lowercase().as_str() {
                 "abort" | "stop" => cmd_autotune_abort(client).await,
@@ -347,20 +344,10 @@ pub async fn execute(input: &str, client: &HostClient<WireError>) -> CommandResu
                     } else {
                         elle_rpc_icd::AUTOTUNE_AXIS_ROLL
                     };
-                    let relay_deg: f32 = parts.get(2).and_then(|s| s.parse().ok()).unwrap_or(5.0);
-                    let cycles: u8 = parts.get(3).and_then(|s| s.parse().ok()).unwrap_or(6);
-                    if !(1..=elle_rpc_icd::AUTOTUNE_MAX_CYCLES).contains(&cycles) {
-                        return CommandResult::Err(format!(
-                            "autotune cycles must be 1-{}",
-                            elle_rpc_icd::AUTOTUNE_MAX_CYCLES
-                        ));
+                    match parse_autotune(&parts[2..]) {
+                        Ok(run) => cmd_autotune_start(client, axis, run).await,
+                        Err(e) => CommandResult::Err(e),
                     }
-                    let rule: u8 = match parts.get(4).map(|s| s.to_lowercase()).as_deref() {
-                        Some("zn") => 1,
-                        Some("so") => 2,
-                        _ => 0, // TyreusLuyben default
-                    };
-                    cmd_autotune_start(client, axis, relay_deg, cycles, rule).await
                 }
                 _ => {
                     CommandResult::Err("autotune subcommand must be: pitch, roll, or abort".into())
@@ -699,14 +686,57 @@ async fn cmd_ulog_erase(client: &HostClient<WireError>) -> CommandResult {
     )
 }
 
+const AUTOTUNE_USAGE: &str =
+    "Usage: autotune <pitch|roll> [relay_deg] [cycles] [tl|zn|so] | autotune abort";
+
+/// What an autotune run starts with.
+#[derive(Debug, PartialEq)]
+struct AutotuneRun {
+    relay_deg_x10: u8,
+    cycles: u8,
+    rule: u8,
+}
+
+/// `[relay_deg] [cycles] [rule]`. A missing argument gets its default; one that
+/// does not parse is an error, never the default (`3deg` must not run at 5°).
+fn parse_autotune(args: &[&str]) -> Result<AutotuneRun, String> {
+    let bad = |a: &str| format!("unexpected {a:?}. {AUTOTUNE_USAGE}");
+    let relay_deg = args
+        .first()
+        .map_or(Ok(5.0), |a| a.parse::<f32>().map_err(|_| bad(a)))?;
+    let cycles = args
+        .get(1)
+        .map_or(Ok(6), |a| a.parse::<u8>().map_err(|_| bad(a)))?;
+    let rule = match args.get(2).map(|a| a.to_lowercase()).as_deref() {
+        None | Some("tl") => 0, // TyreusLuyben
+        Some("zn") => 1,
+        Some("so") => 2,
+        Some(a) => return Err(bad(a)),
+    };
+    if let Some(a) = args.get(3) {
+        return Err(bad(a));
+    }
+    if !(1..=AUTOTUNE_MAX_CYCLES).contains(&cycles) {
+        return Err(format!("autotune cycles must be 1-{AUTOTUNE_MAX_CYCLES}"));
+    }
+    Ok(AutotuneRun {
+        relay_deg_x10: elle_rpc_host::pid::relay_deg_x10(relay_deg)?,
+        cycles,
+        rule,
+    })
+}
+
 async fn cmd_autotune_start(
     client: &HostClient<WireError>,
     axis: u8,
-    relay_deg: f32,
-    cycles: u8,
-    rule: u8,
+    run: AutotuneRun,
 ) -> CommandResult {
-    let relay_deg_x10 = (relay_deg * 10.0).clamp(1.0, 255.0) as u8;
+    let AutotuneRun {
+        relay_deg_x10,
+        cycles,
+        rule,
+    } = run;
+    let relay_deg = f32::from(relay_deg_x10) / 10.0;
     let req = StartAutotuneReq {
         axis,
         relay_deg_x10,
@@ -1000,4 +1030,34 @@ async fn cmd_esc(args: &[&str], client: &HostClient<WireError>) -> CommandResult
     }
     .await;
     r.unwrap_or_else(|e| CommandResult::Err(format!("{e:#}")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn autotune_defaults_only_fill_missing_arguments() {
+        let run = |relay_deg_x10, cycles, rule| {
+            Ok(AutotuneRun {
+                relay_deg_x10,
+                cycles,
+                rule,
+            })
+        };
+        assert_eq!(parse_autotune(&[]), run(50, 6, 0));
+        assert_eq!(parse_autotune(&["3"]), run(30, 6, 0));
+        assert_eq!(parse_autotune(&["2.5", "8", "ZN"]), run(25, 8, 1));
+        for bad in [
+            &["3deg"][..],
+            &["tl"],
+            &["3", "six"],
+            &["3", "6", "xx"],
+            &["3", "6", "tl", "7"],
+            &["3", "0"],
+            &["15"],
+        ] {
+            assert!(parse_autotune(bad).is_err(), "{bad:?}");
+        }
+    }
 }

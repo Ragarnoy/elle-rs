@@ -184,6 +184,24 @@ pub fn heading_cdeg(deg: f32) -> Option<i16> {
     Some((wrapped * 100.0).round() as i16)
 }
 
+/// Relay amplitudes an autotune run may start with, degrees. The run aborts at
+/// ±20°, and below 1° the relay disappears in the ±0.5° crossing hysteresis.
+pub const RELAY_DEG: std::ops::RangeInclusive<f32> = 1.0..=10.0;
+
+/// An autotune relay amplitude in the ICD's tenths of a degree; an error when
+/// it is outside [`RELAY_DEG`] (or not a number).
+pub fn relay_deg_x10(deg: f32) -> Result<u8, String> {
+    if RELAY_DEG.contains(&deg) {
+        Ok((deg * 10.0).round() as u8)
+    } else {
+        Err(format!(
+            "autotune relay must be {}-{} degrees",
+            RELAY_DEG.start(),
+            RELAY_DEG.end()
+        ))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -295,5 +313,14 @@ mod tests {
         assert_eq!(heading_cdeg(179.996), Some(18000));
         assert_eq!(heading_cdeg(12.345), Some(1235));
         assert_eq!(heading_cdeg(f32::NAN), None);
+    }
+
+    #[test]
+    fn relay_outside_the_range_is_refused() {
+        assert_eq!(relay_deg_x10(5.0), Ok(50));
+        assert_eq!(relay_deg_x10(2.3), Ok(23));
+        for bad in [0.0, 0.9, 10.1, 25.0, -5.0, f32::NAN] {
+            assert!(relay_deg_x10(bad).is_err(), "{bad}");
+        }
     }
 }
