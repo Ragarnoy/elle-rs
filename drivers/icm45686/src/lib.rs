@@ -126,15 +126,13 @@ impl<SPI: SpiDevice> Icm45686<SPI> {
     pub fn init(&mut self, delay: &mut impl DelayNs) -> Res<(), SPI> {
         self.reset(delay)?;
 
-        self.write(PWR_MGMT0, PWR_LOW_NOISE)?;
-        delay.delay_ms(SENSOR_START_MS);
-
+        // Everything before the sensors go on: most of these fields must not
+        // change after that (16.6), and reading them back wouldn't show it.
         self.modify_ireg(delay, GYRO_SRC_CTRL, GYRO_SRC_MASK, GYRO_SRC_FILTERED)?;
         self.modify_ireg(delay, ACCEL_SRC_CTRL, ACCEL_SRC_MASK, ACCEL_SRC_FILTERED)?;
 
         self.write(GYRO_CONFIG0, MAX_RANGE_3200_HZ)?;
         self.write(ACCEL_CONFIG0, MAX_RANGE_3200_HZ)?;
-        self.write(FIFO_CONFIG4, FIFO_TIMESTAMP)?;
         self.reset_fifo()?;
         // Every source off first, or INT1's polarity and mode don't change.
         self.write(INT1_CONFIG0, 0)?;
@@ -142,13 +140,14 @@ impl<SPI: SpiDevice> Icm45686<SPI> {
         // Forget the reset itself.
         self.read(INT1_STATUS0)?;
         self.write(INT1_CONFIG0, INT_FIFO_THRESHOLD)?;
+        self.write(PWR_MGMT0, PWR_LOW_NOISE)?;
+        delay.delay_ms(SENSOR_START_MS);
 
         // Only the documented bits: another one may read as anything.
         for (reg, want, mask) in [
             (PWR_MGMT0, PWR_LOW_NOISE, 0x0F),
             (GYRO_CONFIG0, MAX_RANGE_3200_HZ, 0xFF),
             (ACCEL_CONFIG0, MAX_RANGE_3200_HZ, 0x7F),
-            (FIFO_CONFIG4, FIFO_TIMESTAMP, 0x06),
             (FIFO_CONFIG0, FIFO_STOP_ON_FULL_8K, 0xFF),
             (FIFO_CONFIG3, FIFO_ACCEL_GYRO_ON, 0x0F),
             (INT1_CONFIG0, INT_FIFO_THRESHOLD, 0xFF),
@@ -190,13 +189,13 @@ impl<SPI: SpiDevice> Icm45686<SPI> {
         self.last_gyro = None;
         // Its other bits are reserved, and one is set: keep them.
         let config2 = self.read(FIFO_CONFIG2)?;
-        self.write(FIFO_CONFIG3, 0)?;
+        // Only the FIFO bit: what goes into it can't change with the sensors on.
+        self.write(FIFO_CONFIG3, FIFO_ACCEL_GYRO)?;
         self.write(FIFO_CONFIG0, FIFO_BYPASS_8K)?;
         self.write(FIFO_CONFIG2, config2 | FIFO_FLUSH | FIFO_AT_LEAST)?;
         self.write(FIFO_THRESHOLD_LOW, FRAMES as u8)?;
         self.write(FIFO_THRESHOLD_HIGH, 0)?;
         self.write(FIFO_CONFIG0, FIFO_STOP_ON_FULL_8K)?;
-        self.write(FIFO_CONFIG3, FIFO_ACCEL_GYRO)?;
         self.write(FIFO_CONFIG3, FIFO_ACCEL_GYRO_ON)
     }
 

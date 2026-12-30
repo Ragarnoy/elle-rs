@@ -9,8 +9,8 @@ pub const READ: u8 = 0x80;
 /// Gyro mode in bits 3:2, accel mode in bits 1:0; 3 = low noise, 0 = off.
 pub const PWR_MGMT0: u8 = 0x10;
 pub const PWR_LOW_NOISE: u8 = 0x0F;
-/// Frames (not bytes) in the FIFO, over 0x12 and 0x13. The register map lists
-/// the high byte first, but the chip starts little-endian (section 15).
+/// Frames in the FIFO, over 0x12 and 0x13 (17.18; section 6 says bytes, which
+/// would stop the boot at the rate check). The register map lists the high byte first, but the chip starts little-endian (section 15).
 pub const FIFO_COUNT: u8 = 0x12;
 pub const FIFO_DATA: u8 = 0x14;
 
@@ -54,9 +54,6 @@ pub const FIFO_AT_LEAST: u8 = 1 << 3;
 pub const FIFO_CONFIG3: u8 = 0x21;
 pub const FIFO_ACCEL_GYRO: u8 = 0x06;
 pub const FIFO_ACCEL_GYRO_ON: u8 = 0x07;
-/// Bit 2 compression (off), bit 1 timestamp in the frame.
-pub const FIFO_CONFIG4: u8 = 0x22;
-pub const FIFO_TIMESTAMP: u8 = 0x02;
 
 pub const WHO_AM_I: u8 = 0x72;
 pub const WHO_AM_I_ICM45686: u8 = 0xE9;

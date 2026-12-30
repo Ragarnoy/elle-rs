@@ -88,7 +88,7 @@ firmware accepts only an ICM-42686-P.
 ### What the driver rests on
 
 TDK's datasheet, **DS-000577 rev 1.0**, read register by register on 2026-12-30. The errata
-(AN-000364) and the user guide (AN-000478) are still missing.
+(AN-000364) and the user guide (AN-000365) are still missing.
 
 Confirmed: every register and bit used, little-endian data and FIFO count, the 16-byte frame and
 its header, both scales, the temperature scale, SPI mode 0 (our 8 MHz against 24), INT1 on pin 4,
@@ -100,11 +100,13 @@ ICM-42686-P that flies there was measured against the magnetometer
 ([0010](0010-mag-axis-alignment.md)) and has the same ones. Rev B places U5 and U6 at the same
 rotation as rev A's U5. The four-tilt gate stays.
 
-The datasheet changed two things:
+The datasheet changed three things:
 
 - **INT1 setup.** Its polarity and mode only change while every INT1 source is off, and reset-done
   is on after a reset. The driver as first written changed them with it on: the read-back would
   have stopped the boot.
+- **Sensors on last.** Most settings, the anti-alias filters among them, must not change while a
+  sensor is on, and a read-back doesn't show whether they took effect. They are now written first.
 - **3.2 kHz, four frames averaged per sample.** At a bare 800 Hz the eagle's engines (up to
   789 Hz, 47,366 rpm) fold to 11 Hz, inside the control band, and the dart's blade pass (765 Hz) to
   35 Hz. The chip's anti-alias filter has fixed coefficients whatever the rate, and its cut-off
@@ -118,6 +120,7 @@ Still open:
 |---|---|---|
 | The errata | PX4 cites one item, a stale first read of the FIFO count; the driver reads it twice | Unknown until read |
 | Cut-off and delay of the chip's own filter | Not in the datasheet (user guide) | More delay than the gains expect; vibration within 30 Hz of 3.2 kHz gets through |
+| The FIFO count is in frames | The register description; section 6 says bytes | The boot stops at the rate check |
 | Interpolator left on with that filter | PX4's setting; the datasheet describes it for an external clock | A little more delay |
 | −32768 marks an invalid axis | Linux, PX4 and ArduPilot; not in the datasheet | Invalid readings would be used as real ones |
 
@@ -128,11 +131,13 @@ error; not planned.
 
 For the board, from the same document: it asks for 0.1 µF at VDDIO (pin 5), and rev B has 10 nF
 there (C29, C32), with the nearest 0.1 µF 3 mm away. The chip has weak pull-ups on its chip select, of
-no stated value, against the RP2350's pull-down at reset: decision 5 stands.
+no stated value, against the RP2350's pull-down at reset: decision 5 stands. It also has pull-ups on
+pins 7 and 11, which the board ties to ground, and wants them switched off or the pins left open;
+the driver leaves them on, which costs a little current.
 
 **Next:**
 
-1. **TDK's errata** (AN-000364), and the user guide (AN-000478) for the filter.
+1. **TDK's errata** (AN-000364), and the user guide (AN-000365) for the filter.
 2. **BMP581.** Rev B builds still have the BMP390 driver, which finds nothing (event 44). Publish only a new conversion. An unstarted chip otherwise reads about −2,190 m.
 3. **I2C faults.** Only the failing device drops out, and it is retried, because the module is on
    a cable. Rev A keeps its rule.

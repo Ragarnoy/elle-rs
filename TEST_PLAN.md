@@ -855,12 +855,12 @@ against the driver.
 |---|----|--------|------|
 | 1 | Boot a flight build with the probe on, defmt log | `ICM-45686: initialized, sampling at 800 Hz`; no 40, 182 or 183 | [ ] |
 | 2 | Lie still for 10 s | Event 46 (gyro bias), no 41, 42 or 45 repeating; accel reads 1 g | [ ] |
-| 3 | RPC build: `elle mcp`, `read core1` a few times over a minute | About 800 samples/s; up to twice as many wake-ups is normal; note busy time | [ ] |
+| 3 | RPC build: `elle mcp`, `read core1` a few times over a minute | 800 wake-ups/s, or about 1600 if INT1 follows the FIFO level: note which; note busy time | [ ] |
 | 4 | Tilt nose up, nose down, right down, left down, then turn right | Same signs as a rev A board mounted the same way, on each airframe | [ ] |
 | 5 | Turn exactly one full turn about each axis, by hand against an edge | Integrated angle 360° ± 10° (the chip's clock alone may be 8° off; a wrong rate or scale shows as 20 % or 50 %) | [ ] |
 | 6 | `imu-raw-log` build, record 2 minutes with movement, then `elle-replay` | 800 Hz detected, attitude reproduced exactly | [ ] |
 | 7 | Same log: spectrum of the still part, and of a shaken part | No unexplained lines; note the noise against a rev A log. The engine check (vibration near 800 Hz must not show up below 30 Hz) needs running engines, so it waits until arming is unlocked | [ ] |
-| 8 | Save and clear a level calibration, power cycle between | Kept, then gone; nothing else changed | [ ] |
+| 8 | Save and clear a level calibration, power cycle between | Kept, then gone; nothing else changed. One event 41 (FIFO overflow) at a save is acceptable, disarmed only | [ ] |
 | 9 | Hard and soft resets, 20 each | Every boot passes row 1 | [ ] |
 
 ## Abort Criteria

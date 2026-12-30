@@ -60,8 +60,8 @@ impl SampleRate {
 
 /// How far a measured period may be from the nominal one: the IMU runs on its own
 /// oscillator, the times on the MCU's crystal. The ICM-45686's is specified to
-/// ±1.25 % at 25 °C and ±1 % more over temperature (DS-000577 table 4). The same
-/// limit as the firmware's own check at boot.
+/// ±1.25 % at 25 °C and ±1 % more over temperature (DS-000577 table 4). The
+/// firmware's own check at boot allows 3 % too.
 pub const TOLERANCE: f64 = 0.03;
 
 /// Most batches between the two ends of one slope (200 samples). A time jump

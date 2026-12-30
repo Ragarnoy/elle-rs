@@ -441,9 +441,9 @@ observation mode: it logs what it would bank for a loiter around home and never 
 a surface (home: see [Home position](#home-position-gnss-builds)). ESC link health (`esc_health`, ~1 Hz) counts DShot telemetry replies, timeouts,
 corrupt replies and re-configurations per ESC: corrupt replies point at wiring noise, and
 timeouts climbing at idle mean an ESC is silent. Core 1 load (`core1_load`, ~1 Hz) gives
-the IMU task's mean and max busy time per 1 ms sample and its longest mag and baro reads.
+the IMU task's mean and max busy time per wake-up (one per 1 ms sample; on rev B one or two per 1.25 ms sample) and its longest mag and baro reads.
 The `imu-raw-log` build adds every
-1 kHz IMU sample (raw integers, with the AHRS state) for replaying the attitude
+IMU sample (1 kHz, rev B 800 Hz; raw integers, with the AHRS state) for replaying the attitude
 estimate on a computer and for vibration analysis; it logs `attitude_data` at 50 Hz.
 See [`crates/elle-ulog/README.md`](../crates/elle-ulog/README.md).
 

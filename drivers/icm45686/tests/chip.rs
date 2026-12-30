@@ -81,7 +81,22 @@ impl Chip {
     fn reg(&self, r: u8) -> u8 {
         self.regs.get(&r).copied().unwrap_or(0)
     }
+    /// 16.6: with a sensor on, only fields marked "on-the-fly" may change.
+    fn on_the_fly(&self, reg: u16, old: u8, new: u8) {
+        let allowed = match reg {
+            0x10 | 0x14 | 0x16 | 0x17 | 0x1B..=0x1F | 0x7F => 0xFF,
+            0x18 => 0x03,
+            0x20 => 0x80,
+            0x21 => 0x01,
+            _ => 0,
+        };
+        assert!(
+            self.started_at.is_none() || (old ^ new) & !allowed == 0,
+            "{reg:#x}: {old:#x} to {new:#x} with the sensors on"
+        );
+    }
     fn write(&mut self, r: u8, v: u8) {
+        self.on_the_fly(r.into(), self.reg(r), v);
         self.writes.push((r.into(), v));
         if self.stuck.contains(&r.into()) {
             return;
@@ -188,6 +203,8 @@ impl Chip {
                 self.ireg_gap_ok();
                 self.ireg_addr = u16::from_be_bytes([buf[1], buf[2]]);
                 if let Some(&v) = buf.get(3) {
+                    let old = self.iregs.get(&self.ireg_addr).copied().unwrap_or(0);
+                    self.on_the_fly(self.ireg_addr, old, v);
                     self.writes.push((self.ireg_addr, v));
                     if !self.stuck.contains(&self.ireg_addr) {
                         self.iregs.insert(self.ireg_addr, v);
@@ -297,7 +314,7 @@ fn init_leaves_3200_hz_filtered_with_int1_push_pull() {
         "3.2 kHz, 32 g, 4000 dps"
     );
     assert_eq!(c.reg(0x1D), 0x9F, "8 KB, stop on full");
-    assert_eq!((c.reg(0x21), c.reg(0x22)), (0x07, 0x02));
+    assert_eq!((c.reg(0x21), c.reg(0x22)), (0x07, 0x00));
     assert_eq!((c.reg(0x16), c.reg(0x18)), (0x02, 0x03));
     assert_eq!((c.reg(0x1E), c.reg(0x1F), c.reg(0x20)), (4, 0, 0x28));
     assert_eq!(c.iregs[&0xA4A6], 0b0101_1011, "filter on, other bits kept");
@@ -314,7 +331,7 @@ fn init_leaves_3200_hz_filtered_with_int1_push_pull() {
 #[test]
 fn every_setting_is_read_back() {
     for reg in [
-        0x10, 0x1B, 0x1C, 0x1D, 0x21, 0x22, 0x16, 0x18, 0x1E, 0x20, 0xA4A6, 0xA57B,
+        0x10, 0x1B, 0x1C, 0x1D, 0x21, 0x16, 0x18, 0x1E, 0x20, 0xA4A6, 0xA57B,
     ] {
         let mut chip = Chip::new();
         chip.stuck.push(reg);
@@ -333,13 +350,12 @@ fn the_fifo_restarts_in_the_documented_order() {
     bus.0.borrow_mut().writes.clear();
     d.reset_fifo().unwrap();
     let want = [
-        (0x21, 0x00),
+        (0x21, 0x06),
         (0x1D, 0x1F),
         (0x20, 0xA8),
         (0x1E, 4),
         (0x1F, 0),
         (0x1D, 0x9F),
-        (0x21, 0x06),
         (0x21, 0x07),
     ];
     assert_eq!(bus.0.borrow().writes, want);

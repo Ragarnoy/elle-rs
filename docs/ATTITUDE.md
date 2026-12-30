@@ -64,7 +64,8 @@ magnetic (declination is not applied: a few percent of the correction).
 
 ## Raw capture and exact replay
 
-`imu-raw-log` builds record every 1 kHz sample as the IMU's 20-bit integers (`imu_raw`),
+`imu-raw-log` builds record every 1 kHz sample as the IMU's 20-bit integers (`imu_raw`;
+on rev B every 800 Hz sample, the mean of four from the chip, so its spectrum is 3.7 dB down at 400 Hz),
 the mag vector as fed (`imu_raw_mag`), each GNSS fix handed to the pipeline
 (`imu_raw_fix`), and a context (`imu_raw_ctx`: quaternion, bias, mount, turn
 compensation state, the build's modes) every second and on change. See
