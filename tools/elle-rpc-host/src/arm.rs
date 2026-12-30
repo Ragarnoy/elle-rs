@@ -36,8 +36,8 @@ impl Outcome {
             Self::Armed => "ARMED",
             Self::NotArmed => {
                 "NOT ARMED: the firmware took the command but does not report armed (event 18: \
-                 throttle not at zero; 172: ESC-config boot; no refusal event: the kill switch or a \
-                 lost RC link disarmed it at once, rpc-rc builds). If it was only busy it may still arm"
+                 throttle not at zero; 172: ESC-config boot; no refusal event: the kill switch is on, \
+                 rpc-rc builds). If it was only busy it may still arm"
             }
             Self::Unknown => {
                 "armed state UNKNOWN: the firmware took the command, then stopped answering. \
