@@ -169,12 +169,22 @@ pub struct ULog {
     pub info: HashMap<String, Vec<u8>>,
     /// Dropout records: milliseconds lost in each.
     pub dropouts: Vec<u16>,
-    /// Each dropout's position among the file's data and dropout records
-    /// (the same count as [`Series::order`]): the records after it were
-    /// produced after the loss.
+    /// Each dropout's and damaged stretch's position among the file's data and
+    /// dropout records (the same count as [`Series::order`]): the records
+    /// after it were produced after the loss.
     pub dropout_order: Vec<u64>,
+    /// Damaged stretches skipped inside the file: the writer drops a whole
+    /// batch, cut anywhere in a record, when an SD write fails.
+    pub damaged: usize,
     /// The file ended inside a record (common after a power cut).
     pub truncated: bool,
+}
+
+/// The record starting at `at`: its type and body, if it ends inside the file.
+fn record_at(data: &[u8], at: usize) -> Option<(u8, &[u8])> {
+    let head = data.get(at..at + 3)?;
+    let size = usize::from(u16::from_le_bytes([head[0], head[1]]));
+    Some((head[2], data.get(at + 3..at + 3 + size)?))
 }
 
 impl ULog {
@@ -187,14 +197,45 @@ impl ULog {
         let mut log = Self::default();
         let mut at = 16;
         let mut order: u64 = 0;
+        // The data section: where the last record started, and its series if
+        // it was a data record. `None` in the definitions before it.
+        let mut last: Option<(usize, Option<String>)> = None;
         while at + 3 <= data.len() {
-            let size = usize::from(u16::from_le_bytes([data[at], data[at + 1]]));
-            let kind = data[at + 2];
-            let Some(body) = data.get(at + 3..at + 3 + size) else {
+            let record = record_at(data, at);
+            if let Some((start, name)) = &last
+                && !record.is_some_and(|(kind, body)| log.plausible(&formats, &ids, kind, body))
+            {
+                // Damage, or the file's end. The record before may already
+                // hold bytes from after the damage: look for the next data
+                // record from inside it, and drop it if there is one.
+                let next = (start + 1..data.len()).find(|&i| {
+                    record_at(data, i)
+                        .is_some_and(|(kind, body)| kind == b'D' && log.is_data(&ids, body))
+                });
+                let Some(next) = next else {
+                    log.truncated = true;
+                    break;
+                };
+                if let Some(s) = name.as_ref().and_then(|n| log.series.get_mut(n)) {
+                    s.records.pop();
+                    s.order.pop();
+                }
+                log.damaged += 1;
+                log.dropout_order.push(order);
+                order += 1;
+                at = next;
+                last = Some((next, None));
+                continue;
+            }
+            let Some((kind, body)) = record else {
                 log.truncated = true;
                 break;
             };
-            at += 3 + size;
+            let start = at;
+            if kind == b'D' || last.is_some() {
+                last = Some((start, None));
+            }
+            at += 3 + body.len();
             match kind {
                 b'F' => {
                     let (name, f) = Format::parse(std::str::from_utf8(body)?)?;
@@ -221,11 +262,13 @@ impl ULog {
                 }
                 b'D' if body.len() >= 2 => {
                     let id = u16::from_le_bytes([body[0], body[1]]);
-                    if let Some(s) = ids.get(&id).and_then(|n| log.series.get_mut(n))
+                    if let Some(name) = ids.get(&id)
+                        && let Some(s) = log.series.get_mut(name)
                         && body.len() - 2 >= s.format.size
                     {
                         s.records.push(body[2..].to_vec());
                         s.order.push(order);
+                        last = Some((start, Some(name.clone())));
                     }
                     order += 1;
                 }
@@ -238,6 +281,36 @@ impl ULog {
             }
         }
         Ok(log)
+    }
+
+    /// A data record's body: a known id and its format's size.
+    fn is_data(&self, ids: &HashMap<u16, String>, body: &[u8]) -> bool {
+        body.len() >= 2
+            && ids
+                .get(&u16::from_le_bytes([body[0], body[1]]))
+                .and_then(|n| self.series.get(n))
+                .is_some_and(|s| body.len() - 2 == s.format.size)
+    }
+
+    /// Whether a record of the data section can be one the writer wrote.
+    fn plausible(
+        &self,
+        formats: &HashMap<String, Format>,
+        ids: &HashMap<u16, String>,
+        kind: u8,
+        body: &[u8],
+    ) -> bool {
+        let text = |b| std::str::from_utf8(b).ok();
+        match kind {
+            b'D' => self.is_data(ids, body),
+            b'F' => text(body).is_some_and(|t| Format::parse(t).is_ok()),
+            b'A' => body
+                .get(3..)
+                .and_then(text)
+                .is_some_and(|n| formats.contains_key(n)),
+            b'O' => body.len() == 2,
+            _ => b"BIMPQRLCS".contains(&kind),
+        }
     }
 
     #[must_use]

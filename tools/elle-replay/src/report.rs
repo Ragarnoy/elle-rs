@@ -151,6 +151,8 @@ pub struct Report {
     pub log: String,
     /// The file ends inside a record (power cut).
     pub truncated: bool,
+    /// Damaged stretches skipped inside the file, each handled as a dropout.
+    pub damaged: usize,
     pub coverage: CoverageReport,
     pub faithfulness: FaithfulnessReport,
     pub comparison: Option<Comparison>,
@@ -259,6 +261,7 @@ pub fn analyse(
     let report = Report {
         log: name.to_string(),
         truncated: log.truncated,
+        damaged: log.damaged,
         coverage: (&replay.coverage).into(),
         faithfulness: (&f).into(),
         comparison,

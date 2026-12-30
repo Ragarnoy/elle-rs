@@ -88,6 +88,12 @@ fn print_report(r: &Report) {
     if r.truncated {
         println!("  file ends inside a record (power cut?): read up to there");
     }
+    if r.damaged > 0 {
+        println!(
+            "  {} damaged stretch(es) skipped (SD write error?), each handled as a dropout",
+            r.damaged
+        );
+    }
     let c = &r.coverage;
     println!(
         "  samples {} ({:.1} s), synced {} ({:.1}%), gaps {} ({} samples lost), ULog dropouts {} ({} broke sync)",
