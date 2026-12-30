@@ -6,7 +6,8 @@ use defmt::info;
 use defmt::warn;
 use elle_config::IMU_MAX_AGE_MS;
 use elle_control::autotune::{Autotuner, check_run_conditions};
-use elle_hardware::imu::{AttitudeData, is_attitude_valid};
+use elle_hardware::imu::{AttitudeData, LED_COMMAND_CHANNEL, is_attitude_valid};
+use elle_hardware::led::LedPattern;
 use elle_system::FlightController;
 use embassy_time::{Duration, Instant, Ticker, Timer};
 
@@ -24,6 +25,14 @@ pub(crate) const RC_DEBUG_LOG_DIVISOR: u32 = elle_config::CONTROL_LOOP_FREQUENCY
 /// Control-loop ticks the CRSF autotune display holds DONE/ERR before
 /// reverting to Off (~3 s).
 pub(crate) const AUTOTUNE_DISPLAY_DURATION: u32 = elle_config::CONTROL_LOOP_FREQUENCY_HZ * 3;
+
+/// Send the LED task `pattern` if it differs from the last one sent: receiving
+/// a pattern restarts its animation. A full channel is retried at the next call.
+pub(crate) fn show_led(shown: &mut Option<LedPattern>, pattern: LedPattern) {
+    if *shown != Some(pattern) && LED_COMMAND_CHANNEL.try_send(pattern).is_ok() {
+        *shown = Some(pattern);
+    }
+}
 
 /// Re-phase the ticker so its ticks fall `CONTROL_PWM_LEAD_US` before a PWM
 /// wrap. Tick and PWM frame share a period and both run from the crystal, so

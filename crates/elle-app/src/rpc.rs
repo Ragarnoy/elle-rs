@@ -8,7 +8,8 @@ use crate::logging::log_flight_data;
 use crate::support::RC_DEBUG_LOG_DIVISOR;
 use crate::support::{
     AUTOTUNE_DISPLAY_DURATION, FLASH_WRITE_TIMEOUT, RAD_TO_DEG, align_ticker_to_pwm,
-    clear_pid_from_flash, guard_autotune, resync_after_stall, save_pid_to_flash, validate_attitude,
+    clear_pid_from_flash, guard_autotune, resync_after_stall, save_pid_to_flash, show_led,
+    validate_attitude,
 };
 use crate::{flight_state, rc_signal, rpc_app, rpc_handlers};
 
@@ -22,7 +23,7 @@ use elle_control::commands::PilotCommands;
 use elle_hardware::ULogLogger;
 use elle_hardware::crsf::RC_COMMANDS;
 use elle_hardware::dshot::DSHOT_THROTTLE;
-use elle_hardware::imu::{ATTITUDE, IMU_STATUS, LED_COMMAND_CHANNEL};
+use elle_hardware::imu::{ATTITUDE, IMU_STATUS};
 use elle_hardware::led::{LedPattern, colors};
 use elle_rpc_icd::ControlMode;
 use elle_system::{
@@ -113,6 +114,8 @@ pub(crate) async fn run_rpc(fc: &mut FlightController<'static>, epoch_ms: u64) -
     let mut rpc_save_pending: Option<[u8; 32]> = None;
     let mut was_armed = false;
     let mut was_killed = false;
+    // Last pattern the LED task was sent.
+    let mut led_shown: Option<LedPattern> = None;
     let mut autotune_display = elle_hardware::crsf::AutotuneDisplay::Off;
     let mut autotune_display_timer: u32 = 0;
     // ESC-config boot (proposal 0002): no engine output path, no flash writes.
@@ -947,8 +950,10 @@ pub(crate) async fn run_rpc(fc: &mut FlightController<'static>, epoch_ms: u64) -
             log_performance_summary();
         }
 
-        if loop_counter.is_multiple_of(LED_UPDATE_INTERVAL) {
-            let imu_status = IMU_STATUS.read().await;
+        // Skipped while Core 1 holds the status lock: the next one is 50 ms away.
+        if loop_counter.is_multiple_of(LED_UPDATE_INTERVAL)
+            && let Ok(calibrated) = IMU_STATUS.try_read().map(|s| s.calibrated)
+        {
             let led_pattern = if esc_config {
                 // ESC-config boot: never mistaken for a flight-ready board.
                 LedPattern::DoubleBlink(colors::ORANGE)
@@ -964,14 +969,13 @@ pub(crate) async fn run_rpc(fc: &mut FlightController<'static>, epoch_ms: u64) -
                 } else {
                     LedPattern::DoubleBlink(colors::PURPLE)
                 }
-            } else if imu_status.calibrated {
+            } else if calibrated {
                 LedPattern::Solid(colors::PURPLE)
             } else {
                 LedPattern::Pulse(colors::PURPLE)
             };
 
-            let _ = LED_COMMAND_CHANNEL.try_send(led_pattern);
-            drop(imu_status);
+            show_led(&mut led_shown, led_pattern);
         }
 
         // An accepted mode switch: arming is locked since it was accepted, so

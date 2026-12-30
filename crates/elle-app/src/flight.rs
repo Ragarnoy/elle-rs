@@ -5,7 +5,8 @@ use crate::logging::log_flight_data;
 use crate::stages::{Stage, StageClock, StageWindow};
 use crate::support::{
     AUTOTUNE_DISPLAY_DURATION, FLASH_WRITE_TIMEOUT, RAD_TO_DEG, RC_DEBUG_LOG_DIVISOR,
-    align_ticker_to_pwm, guard_autotune, resync_after_stall, save_pid_to_flash, validate_attitude,
+    align_ticker_to_pwm, guard_autotune, resync_after_stall, save_pid_to_flash, show_led,
+    validate_attitude,
 };
 
 use defmt::{debug, info};
@@ -15,7 +16,7 @@ use elle_control::commands::PilotCommands;
 use elle_hardware::ULogLogger;
 use elle_hardware::crsf::RC_COMMANDS;
 use elle_hardware::dshot::DSHOT_THROTTLE;
-use elle_hardware::imu::{ATTITUDE, IMU_STATUS, LED_COMMAND_CHANNEL};
+use elle_hardware::imu::{ATTITUDE, IMU_STATUS};
 use elle_hardware::led::{LedPattern, colors};
 use elle_system::{
     FlightController, TimingMeasurement, log_performance_summary, update_control_loop_timing,
@@ -76,6 +77,8 @@ pub(crate) async fn run_flight(fc: &mut FlightController<'static>, epoch_ms: u64
     let mut last_commands: Option<PilotCommands> = None;
     let mut was_armed = false;
     let mut was_killed = false;
+    // Last pattern the LED task was sent.
+    let mut led_shown: Option<LedPattern> = None;
 
     loop {
         ticker.next().await; // Wait for next tick BEFORE processing
@@ -589,9 +592,10 @@ pub(crate) async fn run_flight(fc: &mut FlightController<'static>, epoch_ms: u64
             log_performance_summary();
         }
 
-        if loop_counter.is_multiple_of(LED_UPDATE_INTERVAL) {
-            let imu_status = IMU_STATUS.read().await;
-
+        // Skipped while Core 1 holds the status lock: the next one is 50 ms away.
+        if loop_counter.is_multiple_of(LED_UPDATE_INTERVAL)
+            && let Ok(calibrated) = IMU_STATUS.try_read().map(|s| s.calibrated)
+        {
             let led_pattern = if fc.is_failsafe() {
                 LedPattern::RapidFlash(colors::ORANGE)
             } else if mag_cal_collecting {
@@ -610,14 +614,13 @@ pub(crate) async fn run_flight(fc: &mut FlightController<'static>, epoch_ms: u64
                 } else {
                     LedPattern::DoubleBlink(colors::GREEN)
                 }
-            } else if imu_status.calibrated {
+            } else if calibrated {
                 LedPattern::Solid(colors::GREEN)
             } else {
                 LedPattern::Pulse(colors::CYAN)
             };
 
-            let _ = LED_COMMAND_CHANNEL.try_send(led_pattern);
-            drop(imu_status);
+            show_led(&mut led_shown, led_pattern);
         }
 
         stages.record(Stage::Tail, clock.lap());

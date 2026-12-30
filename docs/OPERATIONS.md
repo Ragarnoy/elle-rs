@@ -369,6 +369,7 @@ See [`crates/elle-ulog/README.md`](../crates/elle-ulog/README.md).
 | Level cal collecting | Fast blink cyan | Fast blink cyan |
 | ESC-config boot | — | Double blink orange |
 
+The pattern follows the state within ~50 ms (`LED_UPDATE_INTERVAL`).
 Code: `led_pattern` logic in `crates/elle-app/src/flight.rs` and `rpc.rs`.
 
 ## Event codes

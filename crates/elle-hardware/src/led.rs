@@ -20,7 +20,7 @@ pub mod colors {
 }
 
 /// LED patterns for different system states
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LedPattern {
     Off,
     Solid(RGB8),

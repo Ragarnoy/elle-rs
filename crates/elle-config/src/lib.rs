@@ -132,8 +132,11 @@ pub const ULOG_ESC_HEALTH_DIVISOR: u32 = CONTROL_LOOP_FREQUENCY_HZ; // ~1 Hz
 pub const ULOG_CORE1_LOAD_DIVISOR: u32 = CONTROL_LOOP_FREQUENCY_HZ; // ~1 Hz window
 pub const STALE_EVENT_DRAIN_DIVISOR: u32 = CONTROL_LOOP_FREQUENCY_HZ; // ~1 Hz
 
-// LED update interval (iterations at CONTROL_LOOP_FREQUENCY_HZ)
-pub const LED_UPDATE_INTERVAL: u32 = CONTROL_LOOP_FREQUENCY_HZ * 4; // ~4s
+/// Ticks between choices of the status LED pattern (50 ms). Short enough to show
+/// the link warning, which lasts 100 ms before the link counts as lost; the
+/// pattern is only sent when it changes.
+pub const LED_UPDATE_INTERVAL: u32 = CONTROL_LOOP_FREQUENCY_HZ / 20;
+const _: () = assert!(LED_UPDATE_INTERVAL >= 1);
 
 // Performance log interval
 pub const PERF_LOG_INTERVAL: u32 = CONTROL_LOOP_FREQUENCY_HZ * 10; // ~10s
