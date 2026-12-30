@@ -671,7 +671,8 @@ async fn run(uart: &mut BufferedUart<'_>, fast: bool, nav_rate_ms: u16, cfg_mask
     let mut in_view = SatsInView::default();
     let mut announced_pvt = false;
     let mut announced_fallback = false;
-    let mut fix_count: u32 = 0;
+    let mut announced_fix = false;
+    let mut updates: u32 = 0;
     let mut uart_errors: u32 = 0;
     let mut silent_periods: u32 = 0;
     // Whether consumers have already been told the fix went away, so the
@@ -804,8 +805,9 @@ async fn run(uart: &mut BufferedUart<'_>, fast: bool, nav_rate_ms: u16, cfg_mask
         }
         fix_lost = false;
 
-        fix_count = fix_count.wrapping_add(1);
-        if fix_count == 1 {
+        // Every NAV-PVT frame is an update, whether or not it holds a fix.
+        if data.fix_quality > 0 && !announced_fix {
+            announced_fix = true;
             elle_event!(
                 info,
                 event::EVT_GNSS_FIRST_FIX,
@@ -813,12 +815,14 @@ async fn run(uart: &mut BufferedUart<'_>, fast: bool, nav_rate_ms: u16, cfg_mask
                 data.fix_quality,
                 data.num_satellites
             );
-        } else if fix_count.is_multiple_of(GNSS_PERIODIC_LOG_EVERY) {
+        }
+        updates = updates.wrapping_add(1);
+        if updates.is_multiple_of(GNSS_PERIODIC_LOG_EVERY) {
             elle_event!(
                 debug,
                 event::EVT_GNSS_PERIODIC,
-                "GNSS: {} fixes (quality={}, sats={})",
-                fix_count,
+                "GNSS: {} updates (quality={}, sats={})",
+                updates,
                 data.fix_quality,
                 data.num_satellites
             );
@@ -844,7 +848,7 @@ async fn run(uart: &mut BufferedUart<'_>, fast: bool, nav_rate_ms: u16, cfg_mask
     }
 }
 
-/// Log a periodic summary every N fixes — 20 s at 5 Hz, 100 s at 1 Hz.
+/// Log a periodic summary every N updates — 20 s at 5 Hz, 100 s at 1 Hz.
 ///
 /// Kept short enough to be useful for diagnosis: this is how a host that
 /// attached after boot learns the receiver is alive and which link mode it is
