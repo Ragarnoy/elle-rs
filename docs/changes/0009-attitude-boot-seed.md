@@ -62,10 +62,13 @@ the aircraft was turned through N, W, S and E, and was −1° to −3° once set
 Roll moves too (up to ~17°). Once settled the attitude is good: LOG_0107 then holds
 pitch 0.0–0.1°, roll −1.4° for minutes.
 
-In Stabilized the controller acts on it even disarmed: LOG_0107 switched to
+Once armed in Stabilized the controller acts on it: LOG_0107 switched to
 Stabilized ~22 s after boot and both elevons went to their stops (1999 / 1001 µs at
 25 s) against a phantom −34° nose-down, easing back as the attitude settled (1635 /
-1385 µs at 50 s). Armed, that is a full nose-up command at launch. (The 2026-11-14
+1385 µs at 50 s). That is a full nose-up command at launch. (An earlier version of this
+text called LOG_0107 disarmed. The flight law enables the attitude controller only when
+armed and holds the elevons centred otherwise, so its armed state is to be re-checked
+in the log.) (The 2026-11-14
 trim sessions, LOG_0096–0104, were in Manual: surfaces at the trim values
 throughout, so those trims are unaffected.)
 
@@ -276,8 +279,9 @@ its commit (a constant `AHRS_SEED_AT_BOOT` could gate it if wanted). Nothing sto
 Field card for every flight: **power up and leave the aircraft still until the
 radio's CRSF attitude reads level (pitch and roll within ~2° of the bench value),
 then arm.** In the logs that took 40–50 s; how long it takes depends on the heading,
-so watch the reading rather than a clock. Don't switch to Stabilized before then
-either: it drives the surfaces to their stops while disarmed.
+so watch the reading rather than a clock. Don't select Stabilized before then either:
+as soon as the aircraft is armed, the controller drives the surfaces against the wrong
+attitude.
 
 ## Doc updates
 

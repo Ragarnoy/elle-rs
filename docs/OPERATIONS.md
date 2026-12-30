@@ -355,7 +355,7 @@ Nothing here has run on hardware yet (TEST_PLAN 6.11).
    LED double-blinks orange, the CRSF flight-mode text is `ESCCFG`, the TUI header
    shows `ESC CONFIG` and its flight panels give way to an ESC panel. Arming is
    refused (event 172). Flash writes, level cal and ULog peeks are refused (event 178). Elevons
-   still move, as in any RPC build. The battery stays connected: the FC runs off the
+   still move in Manual, as in any RPC build. The battery stays connected: the FC runs off the
    ESCs' 5 V. With `direct` or `elle mcp` (nothing sent between commands) the host
    failsafe events 13/14/15 appear between commands; expected here, the TUI pings.
 3. **Wait ~2 s.** An AM32 ESC without DShot resets itself and, with the line held

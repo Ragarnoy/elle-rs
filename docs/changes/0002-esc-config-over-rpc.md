@@ -47,7 +47,7 @@ snapshot ESC settings too, for example next to a governor sweep.
 | ESC-config mode, boot | — | No DShot program is loaded and no DShot is ever sent. The engine pins idle high (one-wire UART). The LED double-blinks orange; CRSF flight-mode text `ESCCFG`. About 2 s later each ESC, seeing no signal, resets itself into its bootloader and stays there because the line is high (see [Bootloader entry](#bootloader-entry)). No power cycle: the battery stays connected (it also powers the FC through the ESCs' 5 V). |
 | ESC-config mode, flash-writing RPCs (PID save, calibration clears, ULog erase) and level cal | — | Refused (event 178), so no flash operation can pause the ESC link |
 | ESC-config mode, `Arm` / RC arming gesture / throttle | — | Arming refused (event 172); throttle has no output path |
-| ESC-config mode, elevons | — | As in any RPC build: `SetElevons` and Stabilized still move surfaces disarmed. Not changed. |
+| ESC-config mode, elevons | — | As in any RPC build: `SetElevons` in Manual still moves surfaces disarmed; Stabilized holds them centred while disarmed. Not changed. |
 | ESC-config mode, `elle/esc/mode/exit` | — | Each connected ESC is sent Run (app starts), then the MCU reboots normally |
 | ESC-config mode, any other reset or power cycle | — | Normal boot (the flag is gone). The ESCs should start their app on their own (see Open questions 2). |
 
