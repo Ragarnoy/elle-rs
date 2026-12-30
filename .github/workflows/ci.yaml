@@ -42,6 +42,24 @@ jobs:
         working-directory: crates/elle-${{ matrix.airframe }}
         run: cargo build --locked --release ${{ matrix.features }}
 
+  firmware-rev-b:
+    name: Build rev B (arming locked)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: thumbv8m.main-none-eabihf
+      - uses: Swatinem/rust-cache@v2
+      - name: Build
+        run: |
+          for airframe in eagle dart; do
+            for features in "--features board-rev-b" \
+              "--no-default-features --features rpc-control,rpc-rc,gnss,board-rev-b"; do
+              (cd "crates/elle-$airframe" && cargo build --locked --release $features)
+            done
+          done
+
   checks:
     name: Feature powerset, clippy, fmt
     runs-on: ubuntu-latest
@@ -58,13 +76,14 @@ jobs:
       - name: rustfmt
         run: cargo fmt --check
       - name: Feature powerset (eagle)
-        run: cargo hack check --locked -p elle-eagle --feature-powerset --exclude-features defmt-logging,default,rpc-rc --release
+        run: cargo hack check --locked -p elle-eagle --feature-powerset --exclude-features defmt-logging,default,rpc-rc,board-rev-b --release
       - name: Feature powerset (dart)
-        run: cargo hack check --locked -p elle-dart --feature-powerset --exclude-features defmt-logging,default,rpc-rc --release
+        run: cargo hack check --locked -p elle-dart --feature-powerset --exclude-features defmt-logging,default,rpc-rc,board-rev-b --release
       - name: Clippy (no warnings)
         run: |
           for airframe in eagle dart; do
-            for features in "" "--no-default-features --features rpc-control,rpc-rc,gnss"; do
+            for features in "" "--no-default-features --features rpc-control,rpc-rc,gnss" \
+              "--features board-rev-b" "--no-default-features --features rpc-control,rpc-rc,gnss,board-rev-b"; do
               (cd "crates/elle-$airframe" && cargo clippy --locked --release $features -- -D warnings)
             done
           done
@@ -93,6 +112,8 @@ jobs:
         run: cargo test --locked -p elle-control --target x86_64-unknown-linux-gnu
       - name: elle-control tests (dart)
         run: cargo test --locked -p elle-control --target x86_64-unknown-linux-gnu --features platform-dart
+      - name: elle-control tests (rev B, nothing can arm)
+        run: cargo test --locked -p elle-control --target x86_64-unknown-linux-gnu --features board-rev-b --test board_rev_b
       - name: elle-nav tests
         run: cargo test --locked -p elle-nav --target x86_64-unknown-linux-gnu
       - name: elle-ulog tests

@@ -229,6 +229,14 @@ pub async fn run(pwm: PwmOutputs<'static>, watchdog: Watchdog<'static>, epoch_ms
     // Boot-time level cal (IMU mounting offset) load from flash
     elle_hardware::imu::level_cal::load_from_flash().await;
 
+    if !elle_config::ARMING_ALLOWED {
+        elle_hardware::elle_event!(
+            warn,
+            elle_hardware::event::EVT_ARM_LOCKED_BOARD,
+            "Rev B board: arming is locked in this build"
+        );
+    }
+
     // With the boot events, so every SD log of a locked build says so.
     #[cfg(feature = "tap-cal-lock")]
     elle_hardware::elle_event!(

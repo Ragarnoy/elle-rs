@@ -19,7 +19,7 @@ fn header_with_every_subscription_fits() {
     // The longest values the firmware passes (elle-hardware ULogLogger::initialize).
     w.write_definitions(
         "ELLE-RS",
-        "RP2350-XFly-Eagle",
+        "RP2350-XFly-Eagle-B",
         "0.0.0-dev",
         // A long `git describe`: tag, distance, 10-digit hash, dirty.
         "v0.10.10-1234-g0123456789-dirty",

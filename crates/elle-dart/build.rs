@@ -22,7 +22,11 @@ mod flash_map {
 const FLASH_LENGTH: &str = "LENGTH = 2048K";
 
 fn main() {
-    let map = flash_map::REV_A;
+    let map = if env::var_os("CARGO_FEATURE_BOARD_REV_B").is_some() {
+        flash_map::REV_B
+    } else {
+        flash_map::REV_A
+    };
 
     // Put `memory.x` in our output directory and ensure it's on the linker search
     // path, with the program region ending where the board's settings begin.

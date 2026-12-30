@@ -1,5 +1,5 @@
-use elle_config::ARM_THROTTLE_HIGH_RAW;
 use elle_config::lut::throttle_curve_lut;
+use elle_config::{ARM_THROTTLE_HIGH_RAW, ARMING_ALLOWED};
 
 #[derive(Debug, Default)]
 pub struct ArmingState {
@@ -9,7 +9,7 @@ pub struct ArmingState {
     seen_throttle_high: bool,
     /// No engine output exists this boot (ESC-config mode): every arm is refused.
     locked: bool,
-    /// A completed gesture was refused because of `locked`, not yet reported.
+    /// A completed gesture was refused because arming is locked, not yet reported.
     refused: bool,
 }
 
@@ -31,7 +31,7 @@ impl ArmingState {
             self.seen_throttle_high = true;
         } else if self.seen_throttle_high && throttle_curve_lut(throttle_raw) == 0 {
             self.seen_throttle_high = false;
-            if self.locked {
+            if self.is_locked() {
                 self.refused = true;
             } else {
                 self.armed = true;
@@ -55,9 +55,10 @@ impl ArmingState {
         self.seen_throttle_high = false;
     }
 
-    /// Whether arming is locked.
+    /// Whether arming is locked: by [`lock`](Self::lock), or for good in a build
+    /// that may not arm (`ARMING_ALLOWED`), which [`unlock`](Self::unlock) can't undo.
     pub const fn is_locked(&self) -> bool {
-        self.locked
+        self.locked || !ARMING_ALLOWED
     }
 
     /// True once after a gesture was refused by [`lock`](Self::lock), so the
@@ -79,7 +80,7 @@ impl ArmingState {
     /// Manual arm (for RTT/debug control). Returns false, and stays disarmed,
     /// when arming is locked.
     pub fn arm(&mut self) -> bool {
-        if self.locked {
+        if self.is_locked() {
             return false;
         }
         self.armed = true;

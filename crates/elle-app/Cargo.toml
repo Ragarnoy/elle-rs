@@ -40,6 +40,8 @@ performance-monitoring = ["elle-system/performance-monitoring"]
 imu-raw-log = ["elle-hardware/imu-raw-log"]
 # The double-tap never starts a calibration (mag or level); RPC commands still do.
 tap-cal-lock = ["elle-hardware/tap-cal-lock"]
+# Rev B board (proposal 0013): its flash layout, and arming locked.
+board-rev-b = ["elle-config/board-rev-b"]
 
 [lib]
 test = false

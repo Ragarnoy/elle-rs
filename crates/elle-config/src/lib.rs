@@ -7,14 +7,33 @@ pub mod profile;
 // Re-export LUT functions for easy access
 pub use lut::*;
 
+/// Whether this build is for the rev B board (`board-rev-b`); rev A otherwise.
+pub const BOARD_REV_B: bool = cfg!(feature = "board-rev-b");
+
+/// Whether this build may arm at all. Not on rev B until its bench gates have
+/// passed (proposal 0013): its IMU axes, sensors and flash are unproven.
+pub const ARMING_ALLOWED: bool = !BOARD_REV_B;
+
 /// Flash layout of the board this build is for.
-pub const FLASH_MAP: flash_map::FlashMap = flash_map::REV_A;
+pub const FLASH_MAP: flash_map::FlashMap = if BOARD_REV_B {
+    flash_map::REV_B
+} else {
+    flash_map::REV_A
+};
 
 // Platform identification (used for ULog ver_hw, etc.)
 #[cfg(not(feature = "platform-dart"))]
-pub const PLATFORM_NAME: &str = "RP2350-XFly-Eagle";
+pub const PLATFORM_NAME: &str = if BOARD_REV_B {
+    "RP2350-XFly-Eagle-B"
+} else {
+    "RP2350-XFly-Eagle"
+};
 #[cfg(feature = "platform-dart")]
-pub const PLATFORM_NAME: &str = "RP2350-Elle-Dart";
+pub const PLATFORM_NAME: &str = if BOARD_REV_B {
+    "RP2350-Elle-Dart-B"
+} else {
+    "RP2350-Elle-Dart"
+};
 
 // PWM timing parameters
 /// Elevon PWM frame: 200 Hz. Both airframes use digital servos; analog servos

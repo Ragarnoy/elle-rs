@@ -445,6 +445,8 @@ pub const BUILD_FEATURE_IMU_RAW_LOG: u16 = 1 << 2;
 pub const BUILD_FEATURE_PERF_MON: u16 = 1 << 3;
 /// `BuildInfoResp::features`: double-tap calibration locked (`tap-cal-lock`).
 pub const BUILD_FEATURE_TAP_CAL_LOCK: u16 = 1 << 4;
+/// `BuildInfoResp::features`: built for the rev B board (`board-rev-b`).
+pub const BUILD_FEATURE_BOARD_REV_B: u16 = 1 << 5;
 
 /// The navigator's latest update (observation mode; see ULog `nav`).
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, Schema)]

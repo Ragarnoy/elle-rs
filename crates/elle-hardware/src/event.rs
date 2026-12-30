@@ -214,6 +214,11 @@ pub const EVT_ESC_WRITE_OK: u16 = 177;
 /// A flash-touching RPC (or level cal) refused: this is an ESC-config boot.
 pub const EVT_FLASH_REFUSED_ESC_CONFIG: u16 = 178;
 
+// Board revision (180–189), proposal 0013.
+/// This build may not arm (`ARMING_ALLOWED`: rev B, bench gates not passed). At
+/// boot, and at every refused arm.
+pub const EVT_ARM_LOCKED_BOARD: u16 = 180;
+
 // ---------------------------------------------------------------------------
 // Macro
 // ---------------------------------------------------------------------------

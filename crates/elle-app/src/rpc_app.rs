@@ -520,6 +520,9 @@ fn handle_get_build_info(_ctx: &mut RpcContext, _hdr: VarHeader, _req: ()) -> Bu
     if cfg!(feature = "tap-cal-lock") {
         features |= BUILD_FEATURE_TAP_CAL_LOCK;
     }
+    if elle_config::BOARD_REV_B {
+        features |= BUILD_FEATURE_BOARD_REV_B;
+    }
     BuildInfoResp {
         platform: ascii_field(elle_config::PLATFORM_NAME),
         features,

@@ -237,6 +237,13 @@ pub(crate) async fn run_flight(fc: &mut FlightController<'static>, epoch_ms: u64
             if !kill_active {
                 fc.update(commands, valid_attitude.as_ref());
             }
+            if !elle_config::ARMING_ALLOWED && fc.take_arm_refused() {
+                elle_hardware::elle_event!(
+                    warn,
+                    elle_hardware::event::EVT_ARM_LOCKED_BOARD,
+                    "Arming gesture refused, rev B board"
+                );
+            }
             stages.record(Stage::Update, clock.lap());
 
             // Detect arm/disarm transitions → beep + event

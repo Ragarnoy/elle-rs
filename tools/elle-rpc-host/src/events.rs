@@ -123,6 +123,7 @@ pub const fn label(code: u16) -> &'static str {
         176 => "ESC config: right ESC write failed",
         177 => "ESC config: write committed and verified",
         178 => "Flash: command refused in ESC-config mode (exit ESC config first)",
+        180 => "Arming locked: rev B board, bench gates not passed",
         _ => "unknown",
     }
 }

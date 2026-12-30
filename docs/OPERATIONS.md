@@ -504,5 +504,6 @@ when built with `defmt-logging`.
 | 175 / 176 | Left / right ESC settings write failed (NACK, CRC, no reply, or read-back mismatch) |
 | 177 | ESC settings write committed and read back identical |
 | 178 | Flash command (PID save, calibration, ULog peek/erase) or level cal refused: this is an ESC-config boot (exit it first) |
+| 180 | Arming locked: a `board-rev-b` build, whose bench gates have not passed (proposal 0013). Sent at boot and at every refused arm |
 
 Codes 32, 60 and 82 are retired and never sent.

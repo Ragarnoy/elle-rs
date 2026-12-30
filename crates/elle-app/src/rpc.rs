@@ -214,7 +214,13 @@ pub(crate) async fn run_rpc(fc: &mut FlightController<'static>, epoch_ms: u64) -
                     );
                 }
                 RpcCommand::Arm => {
-                    if !fc.arm() {
+                    if !elle_config::ARMING_ALLOWED {
+                        elle_hardware::elle_event!(
+                            warn,
+                            elle_hardware::event::EVT_ARM_LOCKED_BOARD,
+                            "RPC: arm refused, rev B board"
+                        );
+                    } else if !fc.arm() {
                         elle_hardware::elle_event!(
                             warn,
                             elle_hardware::event::EVT_ARM_REFUSED_ESC_CONFIG,
@@ -651,7 +657,13 @@ pub(crate) async fn run_rpc(fc: &mut FlightController<'static>, epoch_ms: u64) -
         {
             fc.update(commands, valid_attitude.as_ref());
         }
-        if fc.take_arm_refused() {
+        if !elle_config::ARMING_ALLOWED && fc.take_arm_refused() {
+            elle_hardware::elle_event!(
+                warn,
+                elle_hardware::event::EVT_ARM_LOCKED_BOARD,
+                "Arming gesture refused, rev B board"
+            );
+        } else if fc.take_arm_refused() {
             elle_hardware::elle_event!(
                 warn,
                 elle_hardware::event::EVT_ARM_REFUSED_ESC_CONFIG,
