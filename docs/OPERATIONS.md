@@ -524,6 +524,6 @@ when built with `defmt-logging`.
 | 180 | Arming locked: a `board-rev-b` build, whose bench gates have not passed (proposal 0013). Sent at boot and at every refused arm |
 | 182 | IMU sample rate more than 3 % off, or no samples: the boot stops there (rev B) |
 | 183 | The second IMU (U6) did not answer at boot. Nothing uses it yet (rev B) |
-| 184 | The IMU marked samples invalid. The last gyro rate stands in for up to 50 ms, then the attitude stops (event 42). At most one a second (rev B) |
+| 184 | The IMU marked samples invalid. They are left out; without any gyro, the rate from before stands in for up to 50 ms, then the attitude stops (event 42). At most one a second, not during boot; the IMU error counter counts them all (rev B) |
 
 Codes 32, 60 and 82 are retired and never sent.

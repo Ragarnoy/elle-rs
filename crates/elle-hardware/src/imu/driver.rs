@@ -459,14 +459,13 @@ impl<'a> Imu<'a> {
                                 None => accel_missing.saturating_add(1),
                             };
                             if accel_missing == icm45686::RATE_HZ {
-                                error_count = error_count.saturating_add(1);
                                 crate::elle_event!(
                                     warn,
                                     crate::event::EVT_IMU_READ_ERRORS,
                                     "ICM-45686: no valid accel for 1 s, attitude from the gyro alone"
                                 );
                             }
-                            if sample.gyro_held || sample.accel.is_none() {
+                            if sample.invalid {
                                 error_count = error_count.saturating_add(1);
                                 if invalid_reported
                                     .is_none_or(|t| t.elapsed() >= Duration::from_secs(1))
@@ -475,7 +474,7 @@ impl<'a> Imu<'a> {
                                     crate::elle_event!(
                                         warn,
                                         crate::event::EVT_IMU_SAMPLES_INVALID,
-                                        "ICM-45686: samples marked invalid, last gyro rate held"
+                                        "ICM-45686: the chip marked samples invalid"
                                     );
                                 }
                             }

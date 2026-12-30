@@ -685,16 +685,17 @@ fn an_invalid_gyro_holds_the_last_rate_for_50_ms_only() {
         Err(Error::GyroInvalid),
         "nothing to hold yet"
     );
-    send([500, 0, 0]);
-    one(&mut d);
-    send([1000, 0, 0]);
-    let measured = one(&mut d);
-    assert!(!measured.gyro_held);
-    let good = measured.gyro;
+    let mut good = None;
+    for _ in 0..40 {
+        send([1000, 0, -1000]);
+        let s = one(&mut d);
+        assert!(!s.invalid);
+        good = s.gyro;
+    }
     for _ in 0..RATE_HZ / 20 {
         send(bad);
         let s = one(&mut d);
-        assert_eq!((s.gyro, s.gyro_held), (good, true));
+        assert_eq!((s.gyro, s.invalid), (good, true));
     }
     for _ in 0..3 {
         send(bad);
@@ -702,9 +703,75 @@ fn an_invalid_gyro_holds_the_last_rate_for_50_ms_only() {
     }
     send([2000, 0, 0]);
     let s = one(&mut d);
-    assert!(s.gyro.unwrap().0 > good.unwrap().0 && !s.gyro_held);
+    assert!(s.gyro.unwrap().0 > good.unwrap().0 && !s.invalid);
     send(bad);
     one(&mut d);
+}
+
+/// A run often starts as a motor does. What stands in for the gyro must be the
+/// motion, not the vibration of that instant, wherever in a sample the run starts.
+#[test]
+fn a_held_rate_leaves_vibration_out() {
+    for hz in [200.0f32, 789.0] {
+        for phase in 0..16 {
+            for valid_before in 0..4 {
+                let (mut d, bus) = ready();
+                for i in 0..160 {
+                    let t = i as f32 / 3200.0 + phase as f32 / 16.0 / hz;
+                    let x = 1000.0 + (core::f32::consts::TAU * hz * t).sin() * 400.0;
+                    bus.0.borrow_mut().frame([0; 3], [x as i16, 0, 0], 0);
+                    if i % 4 == 3 {
+                        one(&mut d);
+                    }
+                }
+                for _ in 0..valid_before {
+                    bus.0.borrow_mut().frame([0; 3], [1400, 0, 0], 0);
+                }
+                for _ in valid_before..8 {
+                    bus.0.borrow_mut().frame([0; 3], [i16::MIN; 3], 0);
+                }
+                if valid_before > 0 {
+                    assert!(one(&mut d).invalid, "one bad frame is enough");
+                } else {
+                    one(&mut d);
+                }
+                let held = one(&mut d).gyro.unwrap().0 / (4000.0f32 / 32768.0).to_radians();
+                assert!((held - 1000.0).abs() < 100.0, "{hz} Hz: {held}");
+            }
+        }
+    }
+}
+
+/// Samples with a few valid frames don't extend the hold.
+#[test]
+fn the_hold_counts_from_the_last_whole_sample() {
+    let (mut d, bus) = ready();
+    bus.0.borrow_mut().sample([0; 3], [1000, 0, 0], 0);
+    one(&mut d);
+    for _ in 0..RATE_HZ / 40 {
+        bus.0.borrow_mut().sample([0; 3], [i16::MIN; 3], 0);
+        one(&mut d);
+        bus.0.borrow_mut().frame([0; 3], [900, 0, 0], 0);
+        for _ in 0..3 {
+            bus.0.borrow_mut().frame([0; 3], [i16::MIN; 3], 0);
+        }
+        one(&mut d);
+    }
+    bus.0.borrow_mut().sample([0; 3], [i16::MIN; 3], 0);
+    assert_eq!(d.read_sample(), Err(Error::GyroInvalid));
+}
+
+/// After a run, the rate from before it is out of date: start again.
+#[test]
+fn the_smoothed_rate_starts_again_after_a_run() {
+    let (mut d, bus) = ready();
+    let mut rate = None;
+    for x in [1000, i16::MIN, 2000, i16::MIN] {
+        bus.0.borrow_mut().sample([0; 3], [x, 0, 0], 0);
+        rate = one(&mut d).gyro;
+    }
+    let held = rate.unwrap().0 / (4000.0f32 / 32768.0).to_radians();
+    assert!((held - 2000.0).abs() < 1.0, "{held}");
 }
 
 /// After a flush nobody knows how old the last rate is.

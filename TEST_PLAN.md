@@ -859,9 +859,16 @@ can't be had, so rows 2, 6 and 7 are also where an unknown one would show.
 | 4 | Tilt nose up, nose down, right down, left down, then turn right | Same signs as a rev A board mounted the same way, on each airframe | [ ] |
 | 5 | Turn exactly one full turn about each axis, by hand against an edge | Integrated angle 360° ± 10° (the chip's clock alone may be 8° off; a wrong rate or scale shows as 20 % or 50 %) | [ ] |
 | 6 | `imu-raw-log` build, record 2 minutes with movement, then `elle-replay` | 800 Hz detected, attitude reproduced exactly | [ ] |
-| 7 | Same log: spectrum of the still part, and of a shaken part | No unexplained lines; note the noise against a rev A log. The engine check (vibration near 800 Hz must not show up below 30 Hz) needs running engines, so it waits until arming is unlocked | [ ] |
+| 7 | Same log: spectrum of the still part, and of a shaken part | No unexplained lines; note the noise against a rev A log. | [ ] |
 | 8 | Save and clear a level calibration, power cycle between | Kept, then gone; nothing else changed. One event 41 (FIFO overflow) at a save is acceptable, disarmed only | [ ] |
 | 9 | Hard and soft resets, 20 each | Every boot passes row 1 | [ ] |
+
+Once arming is unlocked, before any flight, ESCs connected, **props off**, `imu-raw-log` build:
+
+| # | Do | Expect | Pass |
+|---|----|--------|------|
+| 10 | Start and stop the engines 20 times, some of them abruptly | No attitude jump over 2°; note every event 184 and 42 | [ ] |
+| 11 | Sweep the throttle slowly from idle to full and back | No line below 30 Hz in the gyro spectrum that follows the engine speed (it would be vibration folded down from near 800 Hz) | [ ] |
 
 ## Abort Criteria
 

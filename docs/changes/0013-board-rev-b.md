@@ -78,8 +78,8 @@ firmware accepts only an ICM-42686-P.
   rotation 20 % short.
 - INT1 is the FIFO threshold, at the four frames of one sample.
 - The chip's anti-alias filters are switched on; they are off after a reset.
-- An invalid gyro sample repeats the last rate for at most 50 ms; after that there is no attitude
-  until the first valid one (event 42). An invalid accel is left out of the attitude; after 1 s of
+- An invalid gyro sample is replaced by the smoothed rate from before for at most 50 ms; after
+  that there is no attitude until the first valid one (event 42). An invalid accel is left out of the attitude; after 1 s of
   them event 42 says so, and none valid at boot stops it (event 40).
 - No double-tap calibration: the driver doesn't use the chip's own gesture detection.
 - **Keep the identity check** at boot, in every build: it is also what stops a released rev A
@@ -130,9 +130,10 @@ there are probably at least two more than the three known from their work:
 The driver doesn't wait for the rest, but the bench gates matter more.
 
 ArduPilot also reports samples **marked invalid on every axis for 15 to 30 ms, often as a motor
-starts or stops** (its PR 35372; cause not given). The driver holds the last gyro rate for up to
-50 ms, leaves the accel out, and reports event 184. Bench gate: starting and stopping the engines,
-props off.
+starts or stops** (its PR 35372; cause not given). The driver leaves such frames
+out and reports event 184. Without any gyro, the smoothed rate from before stands in for up to 50 ms.
+In a simulated 30 ms run that costs nothing at rest and about 2° in the middle of a hard roll (300 °/s). Starting
+and stopping the engines is the test for it.
 
 Still open:
 
@@ -175,7 +176,7 @@ the driver leaves them on, which costs a little current.
   wrong, 183 = second IMU missing, 184 = IMU samples marked invalid (built). Reserved: 181 wrong board.
 - **RPC:** `BUILD_FEATURE_BOARD_REV_B`; `EraseULog` error `ULOG_ERR_NO_REGION`.
 - **Flash:** same keys and formats, at a new address on rev B. Settings don't move with a board swap.
-- **ULog, CRSF, LED:** none.
+- **ULog:** the IMU error counter also counts samples marked invalid. **CRSF, LED:** none.
 
 ## Flight-safety risks
 
@@ -203,8 +204,10 @@ the driver leaves them on, which costs a little current.
 - **Bench, before arming is unlocked**, per airframe: settings survive a power cycle and stay in
   0x1F0000–0x1FFFFF; IMU rate within 3 %; all four tilts and a yaw turn with the right signs;
   barometer against a known height step; J10 and J7 shorted and unplugged while running; ESC and
-  servo outputs, props off; engines started and stopped 20 times, props off, with no attitude jump
-  (note any event 184); 0012's rows.
+  servo outputs, props off;
+  0012's rows.
+- **First engine runs, once arming is unlocked,** props off, before any flight: TEST_PLAN Part 9,
+  rows 10 and 11.
 - **Flight:** Manual first, with vibration logged, then Stabilized.
 
 ## Rollback

@@ -224,8 +224,9 @@ pub const EVT_ARM_LOCKED_BOARD: u16 = 180;
 pub const EVT_IMU_RATE_WRONG: u16 = 182;
 /// The second IMU (U6) did not answer at boot. Nothing uses it yet (rev B).
 pub const EVT_IMU2_MISSING: u16 = 183;
-/// The IMU marked samples invalid. The last gyro rate stands in for up to 50 ms,
-/// then the attitude stops. At most one a second.
+/// The IMU marked samples invalid (rev B). They are left out; without any gyro, the
+/// rate from before stands in for up to 50 ms, then the attitude stops (event 42).
+/// At most one a second.
 pub const EVT_IMU_SAMPLES_INVALID: u16 = 184;
 
 // ---------------------------------------------------------------------------

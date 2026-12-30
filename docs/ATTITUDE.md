@@ -189,6 +189,9 @@ axis) before changing anything.
   turn roll RMS from 7.2–7.8° to 5.5–6.1° and pitch from ~7.1° to ~3.3°, against ~7° for
   the hard gate: better than gating, far short of `-cc` (0.1°). Not a replacement for
   turn compensation; flight data decides.
+- **Samples without accel** (rev B marks some invalid): turn compensation still subtracts its
+  correction, so the filter gets a false gravity, 3.7° off after 1 s in a simulated turn. Skip
+  it for those samples before a mode is enabled on rev B.
 - **Airspeed sensor**: would make `Centripetal` right in wind.
 - **Magnetic declination** for `GnssAccel`.
 - **VQF in the firmware**: its mag handling (heading-only, disturbance rejection) is

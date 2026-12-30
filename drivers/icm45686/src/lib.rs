@@ -71,10 +71,12 @@ const IREG_GAP_US: u32 = 10;
 pub struct Sample {
     /// m/s²; `None` when the chip marked it invalid.
     pub accel: Option<(f32, f32, f32)>,
-    /// rad/s; the last valid rate while the chip marks it invalid, at most 50 ms.
+    /// rad/s; while the chip marks it invalid, for at most 50 ms, the smoothed rate
+    /// from before.
     pub gyro: Option<(f32, f32, f32)>,
-    /// `gyro` is that last valid rate, not a measurement.
-    pub gyro_held: bool,
+    /// The chip marked at least one of the sample's frames invalid, on either
+    /// sensor.
+    pub invalid: bool,
     pub temperature_celsius: f32,
 }
 
@@ -109,8 +111,12 @@ pub enum Error<E> {
 
 pub struct Icm45686<SPI> {
     spi: SPI,
-    last_gyro: Option<(f32, f32, f32)>,
-    gyro_held: u32,
+    /// What stands in for an invalid gyro sample: the rate of the samples without
+    /// an invalid frame, low-passed so that a run doesn't hold on to one instant of
+    /// a vibration. 1/16 of a 20-bit count.
+    steady_gyro: Option<[i32; 3]>,
+    /// Samples since the last one that went into it.
+    steady_age: u32,
     empty_reads: u32,
 }
 
@@ -120,8 +126,8 @@ impl<SPI: SpiDevice> Icm45686<SPI> {
     pub const fn new(spi: SPI) -> Self {
         Self {
             spi,
-            last_gyro: None,
-            gyro_held: 0,
+            steady_gyro: None,
+            steady_age: 0,
             empty_reads: 0,
         }
     }
@@ -191,7 +197,7 @@ impl<SPI: SpiDevice> Icm45686<SPI> {
     /// Drop everything in the FIFO and start it again. The time dropped is
     /// unknown, so the last rate may no longer stand in for an invalid one.
     pub fn reset_fifo(&mut self) -> Res<(), SPI> {
-        self.last_gyro = None;
+        self.steady_gyro = None;
         // Its other bits are reserved, and one is set: keep them.
         let config2 = self.read(FIFO_CONFIG2)?;
         // Only the FIFO bit: what goes into it can't change with the sensors on.
@@ -253,25 +259,30 @@ impl<SPI: SpiDevice> Icm45686<SPI> {
         }
         self.empty_reads = 0;
 
-        let gyro = match gyro.scaled(GYRO_SCALE) {
-            Some(g) => {
-                self.gyro_held = 0;
-                self.last_gyro = Some(g);
-                g
-            }
-            None => {
-                self.gyro_held = self.gyro_held.saturating_add(1);
-                match self.last_gyro {
-                    Some(g) if self.gyro_held <= GYRO_HOLD_SAMPLES => g,
-                    _ => return Err(Error::GyroInvalid),
+        let invalid = accel.n.min(gyro.n) < FRAMES as i32;
+        if gyro.n == FRAMES as i32 {
+            let new = gyro.counts().map(|x| 16 * x);
+            // A quarter of the way each time: 4 ms.
+            self.steady_gyro = Some(match self.steady_gyro {
+                Some(old) if self.steady_age == 0 => {
+                    core::array::from_fn(|i| old[i] + (new[i] - old[i]) / 4)
                 }
-            }
+                _ => new,
+            });
+            self.steady_age = 0;
+        } else {
+            self.steady_age = self.steady_age.saturating_add(1);
+        }
+        let gyro = match self.steady_gyro {
+            _ if gyro.n > 0 => gyro.counts(),
+            Some(steady) if self.steady_age <= GYRO_HOLD_SAMPLES => steady.map(|x| (x + 8) >> 4),
+            _ => return Err(Error::GyroInvalid),
         };
         Ok(Some((
             Sample {
-                accel: accel.scaled(ACCEL_SCALE),
-                gyro: Some(gyro),
-                gyro_held: self.gyro_held > 0,
+                accel: (accel.n > 0).then(|| scaled(accel.counts(), ACCEL_SCALE)),
+                gyro: Some(scaled(gyro, GYRO_SCALE)),
+                invalid,
                 // 8-bit in the frame: 0.5 °C steps about 25 °C.
                 temperature_celsius: f32::from(temperature) / 2.0 + 25.0,
             },
@@ -368,10 +379,14 @@ impl Mean {
         }
     }
 
-    /// In units of `scale` per 20-bit count, or `None` without a valid frame. A
-    /// whole number of counts: the raw log stores them, and a replay must be exact.
-    fn scaled(&self, scale: f32) -> Option<(f32, f32, f32)> {
-        let f = |i: usize| (self.sum[i] * 16 / self.n) as f32 * scale;
-        (self.n > 0).then(|| (f(0), f(1), f(2)))
+    /// In 20-bit counts; only with a valid frame. Whole counts: the raw log stores
+    /// them, and a replay must be exact.
+    fn counts(&self) -> [i32; 3] {
+        self.sum.map(|x| x * 16 / self.n)
     }
+}
+
+fn scaled(counts: [i32; 3], scale: f32) -> (f32, f32, f32) {
+    let [x, y, z] = counts.map(|x| x as f32 * scale);
+    (x, y, z)
 }
