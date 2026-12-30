@@ -249,7 +249,7 @@ second boot mode, entered only by a reboot the firmware forces itself:
 ### Watchdog and supervisor
 
 - Hardware watchdog (`elle_hardware::watchdog`), `WATCHDOG_TIMEOUT_MS` = 500, fed every control tick. The flash manager feeds `FLASH_OP_WATCHDOG_MS` (6 s) before each flash request and before the idle ULog count.
-- The supervisor sequences startup through the `SUP_*_READY` / `SUP_START_*` signals (LED, then IMU, then flight controller). Core 1 sends a heartbeat; `check_core1_health` disables the attitude controller when it stops (events 70/71).
+- The supervisor sequences startup through the `SUP_*_READY` / `SUP_START_*` signals (LED, then IMU, then flight controller). Core 1 sends a heartbeat; `check_core1_health` disables the attitude controller when it stops for `CORE1_HEALTH_TIMEOUT_MS` (events 70/71), and `supervisor_check` then no longer feeds the watchdog, so the chip resets ~2.5 s after the last IMU sample, armed or not.
 
 ### Flash persistence (`elle-hardware/src/flash/`)
 

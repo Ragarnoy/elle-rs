@@ -10,13 +10,54 @@ described in [`tools/elle-rpc-host/README.md`](../tools/elle-rpc-host/README.md)
 The constants quoted here live in `crates/elle-config/src/lib.rs` unless another file is
 named. If this page and the code disagree, the code is right — fix the page.
 
+## Known hazards
+
+What the firmware does today that a pilot would not expect. Found by reading the code
+and running it on the host; none of it has been tested on the aircraft yet. The fixes
+change flight behaviour, so they go through proposals first: drafts
+[0011](changes/0011-arming-gesture.md) (arming) and [0012](changes/0012-imu-loss.md)
+(IMU loss).
+
+- **Do not use heading hold** (CH5, or `SetHeadingHold` over RPC). Its correction has
+  the wrong sign: the aircraft banks away from the target heading, up to 25°, and keeps
+  turning, with the roll stick ignored. Keep CH5 off. Way out: CH6 to Manual (at once),
+  or CH5 off (0.5 s).
+- **Losing the IMU resets the flight controller**, in every mode. When the samples stop,
+  Stabilized and AltitudeHold fall back to the sticks after 20 ms and event 70 follows at
+  2 s, but the watchdog is then no longer fed: about 2.5 s after the last sample the
+  controller resets. The engines stop and it boots disarmed. If the IMU is still dead,
+  the boot waits for it forever, with no control of surfaces or engines (0012).
+- **After a failsafe, Stabilized and AltitudeHold ignore the pitch and roll sticks** even
+  though the link is back: the aircraft is disarmed, so the elevons stay centred with no
+  levelling. The same after a kill switch released in the air. CH6 to Manual gives the
+  sticks back at once; the engines, and Stabilized, need a re-arm.
+- **Lowering the throttle can arm the aircraft.** The gesture looks at where the stick is,
+  not at a movement. If the stick is still above ~30 % when the link returns, the kill
+  switch is released, an RPC `disarm` or `stop` is sent (`rpc-rc`) or the power comes on,
+  then just pulling it to zero arms (0011).
+- **Releasing the kill switch can arm the aircraft.** A kill engaged while *disarmed* does
+  not clear a half-done gesture: throttle above ~30 % (kill off), kill on, throttle to
+  zero, kill off arms at that instant (0011). A kill that disarms an armed aircraft does
+  clear it.
+- **Arm with CH6 in Manual.** In Stabilized and AltitudeHold the gesture is looser: ~20 %
+  throttle counts as "high" (raw 418 instead of 614), and it arms with the stick up to
+  ~12 % (raw 239 instead of 200), where the engines are already commanded to spin (up to
+  ~13,800 eRPM on the eagle, ~10,400 on the dart) (0011).
+- **RPC `arm` in `rpc-rc` builds checks neither the throttle nor the link.** The engines
+  start at the throttle stick's position. After a link loss they start at the last one
+  received, and the failsafe does not trip again until the link has come back. Don't use
+  it: arm with the gesture. To stop: `disarm` or `stop` over RPC (0011).
+- **Autotune disconnects the pitch and roll sticks** for the whole run, up to 60 s, and
+  moving them does not abort it. Way out: CH6 to Manual (at once) or CH7 off (0.5 s;
+  flight builds only), or `autotune abort` over RPC.
+
 ## Firmware modes
 
 | Build | Pilot input | Arming |
 |-------|-------------|--------|
 | Flight (default features) | CRSF/ELRS receiver | Throttle gesture |
 | `rpc-control,gnss` | Host TUI / `direct` over the debug probe | RPC `arm` command only |
-| `rpc-control,rpc-rc,gnss` | CRSF receiver, host monitors | Throttle gesture (RPC `arm` also accepted) |
+| `rpc-control,rpc-rc,gnss` | CRSF receiver, host monitors | Throttle gesture (RPC `arm` also accepted, but unchecked: see [Known hazards](#known-hazards)) |
 
 Either RPC build can reboot into **ESC-config mode** for AM32 ESC settings (no
 DShot, arming locked): see [ESC configuration](#esc-configuration-bench).
@@ -31,12 +72,15 @@ The aircraft boots **disarmed** and never arms on its own. To arm:
 2. Bring it back down to **zero thrust** — the bottom of the stick, where the throttle
    curve outputs 0 (raw ≤ `THROTTLE_DEADZONE` = 200).
 
-The aircraft arms on step 2, so it always arms with the engines at zero. Booting with
-the stick already low does nothing: the "high" half of the gesture has to be seen first.
+Those numbers hold with CH6 in Manual, where it always arms with the engines at zero;
+Stabilized and AltitudeHold accept a looser gesture (see [Known hazards](#known-hazards)).
+Booting with the stick already low does nothing: the "high" half of the gesture has to
+be seen first.
 
-The gesture is forgotten on every disarm — kill switch, RC failsafe, RPC disarm or
-emergency stop — so each re-arm needs a fresh up-and-down. It cannot complete while
-failsafe is active. Code: `crates/elle-control/src/arming.rs`.
+Every disarm of an armed aircraft — kill switch, RC failsafe, RPC disarm or emergency
+stop — forgets the gesture. A stick left up counts as "high" again straight away, so
+only a stick already at zero needs the full up-and-down. The gesture cannot complete
+while failsafe is active. Code: `crates/elle-control/src/arming.rs`.
 
 ### Home position (GNSS builds)
 
@@ -66,9 +110,11 @@ back up. `stop` (emergency stop, event 12) disarms and zeroes throttle and surfa
 
 ### Kill switch (CH8)
 
-CH8 high (> 1500 µs) disarms on every control tick, centres the elevons, sends zero to
-the engines and skips the controller entirely. Releasing it does **not** re-arm — do the
-throttle gesture again. Events 16 (engaged) / 17 (released). Honoured in flight mode and
+CH8 high (> 1500 µs) disarms an armed aircraft, and on every control tick centres the
+elevons, sends zero to the engines and skips the controller entirely. Releasing it after
+such a kill, with the throttle at zero, does not re-arm: do the throttle gesture again.
+Released with the throttle still up, or after a kill engaged while disarmed, it can arm
+(see [Known hazards](#known-hazards)). Events 16 (engaged) / 17 (released). Honoured in flight mode and
 with `rpc-rc`.
 
 ### Beeps
@@ -95,7 +141,7 @@ the ESCs need before they accept throttle; it is not the flight-controller arm.
 |-----|-------|--------|
 | > 200 ms (`RC_WARNING_MS`) | Warning | Event 13, LED fast-blinks orange while armed |
 | > 300 ms (`RC_TIMEOUT_MS`) | Lost | Event 14: disarm, zero thrust, PID reset, surfaces centred, LED rapid-flashes orange |
-| Frames resume | Restored | Event 15. Still disarmed — re-arm with the gesture |
+| Frames resume | Restored | Event 15. Still disarmed: re-arm with the gesture (a stick still up arms when it is lowered). Until then the sticks move the elevons only in Manual |
 
 **Host link (pure RPC mode).** The same thresholds apply to the time since the host last
 sent anything (`HOST_LAST_RX_MS` in `crates/elle-system/src/rpc.rs`). A crashed TUI,
@@ -139,6 +185,9 @@ three departures in five launches, each from full throttle with up-stick).
   either while GNSS has no fix (TODO, *Pending verification*).
 
 ### Heading hold (CH5, Stabilized only)
+
+**Do not use it:** it steers away from the target heading (see
+[Known hazards](#known-hazards)). What it is meant to do:
 
 Switching CH5 on while in Stabilized captures the current yaw as the target (event 130)
 and replaces the roll stick with a P heading controller: bank limited to ±25°
@@ -237,6 +286,10 @@ start`), or flash a build without the feature.
 
 A relay test: the controller swings the attitude setpoint ± the relay amplitude and
 measures the resulting oscillation, then derives gains (Tyreus–Luyben by default).
+
+The **pitch and roll sticks do nothing during a run**, settling included, and moving them
+does not end it; throttle and yaw stay live. CH6 to Manual ends the run at once and gives
+the sticks back.
 
 **RC (flight mode):** armed, in Stabilized or AltitudeHold, move CH7 from off to pitch
 or roll. Relay 5°, 6 cycles. Back to off — or straight across to the other axis — aborts
@@ -396,8 +449,8 @@ when built with `defmt-logging`.
 | 50 / 51 | First CRSF frame / CRSF UART error |
 | 61 / 62 | ULog flash erase failed / flash write timeout |
 | 63 | Flash write refused while armed |
-| 70 / 71 | Core 1 (IMU) unhealthy / restored |
-| 80 | Attitude data stale: a sample older than 100 ms, or the held sample expired after 20 ms with no new one (attitude control falls back to the sticks until the IMU returns) |
+| 70 / 71 | Core 1 (IMU) unhealthy: no sample fused for 2 s, and the watchdog resets the controller ~0.5 s later unless it recovers / restored |
+| 80 | Attitude data stale: a sample older than 100 ms, or the held sample expired after 20 ms with no new one (attitude control falls back to the sticks until the IMU returns, or until the reset ~2.5 s after the last sample) |
 | 81 | ULog auto-started on SD (flight mode) |
 | 83 | Attitude held: no new IMU sample for 2 control ticks; the controller flies on the last one for up to 20 ms |
 | 90–94 | Autotune started / complete / aborted / safety abort / rejected |
