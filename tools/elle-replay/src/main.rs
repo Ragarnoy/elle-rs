@@ -33,7 +33,8 @@ struct Args {
     /// Accel gate threshold for the gated variants, g from 1 g.
     #[arg(long, default_value_t = elle_replay::variants::DEFAULT_GATE_G)]
     gate_g: f32,
-    /// Write a simulated flight to LOG first, then analyse it.
+    /// Write a simulated flight to LOG first, then analyse it. Never replaces a
+    /// file that is not a simulation.
     #[arg(long)]
     simulate: bool,
     /// Simulated wind towards north, m/s.
@@ -160,8 +161,7 @@ fn main() -> Result<()> {
             ..sim::Config::default()
         };
         let flight = sim::fly(&cfg, &sim::standard_profile())?;
-        std::fs::write(&args.log, &flight.ulog)
-            .with_context(|| format!("writing {}", args.log.display()))?;
+        sim::write(&args.log, &flight)?;
         if !args.json {
             println!("simulated flight written to {}", args.log.display());
         }

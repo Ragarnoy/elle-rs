@@ -245,6 +245,12 @@ impl ULog {
         self.series.get(name)
     }
 
+    /// The log's `sys_name` info entry.
+    #[must_use]
+    pub fn sys_name(&self) -> Option<&str> {
+        std::str::from_utf8(self.info.get("char[] sys_name")?).ok()
+    }
+
     /// The mag axis alignment the log's mag was fed with, degrees (proposal
     /// 0010); `None` in logs from before it, which were fed at 0°.
     #[must_use]
