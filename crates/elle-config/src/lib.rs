@@ -131,7 +131,9 @@ pub const CONTROL_LOOP_DT: f32 = CONTROL_LOOP_PERIOD_MS as f32 / 1000.0;
 const _: () = assert!(1000 % CONTROL_LOOP_PERIOD_MS == 0);
 /// IMU sample rate. The only literal: the AHRS step and everything counted in
 /// samples derive from it.
-pub const IMU_UPDATE_FREQUENCY_HZ: u32 = 1000;
+///
+/// Rev B's ICM-45686 has no 1 kHz setting; 800 Hz gives 4 samples per tick.
+pub const IMU_UPDATE_FREQUENCY_HZ: u32 = if BOARD_REV_B { 800 } else { 1000 };
 /// ICM-42686 full-scale ranges as its driver configures them (icm426xx
 /// `ICM42686`): they fix the scale from 20-bit FIFO integers to physical units,
 /// which the raw IMU capture (`elle_control::imu_raw`) reproduces.
@@ -657,13 +659,14 @@ pub const GYRO_BIAS_TIMEOUT_SAMPLES: u32 = 10 * IMU_UPDATE_FREQUENCY_HZ;
 
 // Rev A flies these values; a change to the rate must be deliberate.
 const _: () = assert!(
-    AHRS_SAMPLE_PERIOD_US == 1000
-        && MAG_READ_INTERVAL_TICKS == 100
-        && BARO_READ_INTERVAL_TICKS == 50
-        && LEVEL_CAL_SETTLE_SAMPLES == 500
-        && LEVEL_CAL_SAMPLES == 2000
-        && GYRO_BIAS_SAMPLES == 1000
-        && GYRO_BIAS_TIMEOUT_SAMPLES == 10_000
+    BOARD_REV_B
+        || (AHRS_SAMPLE_PERIOD_US == 1000
+            && MAG_READ_INTERVAL_TICKS == 100
+            && BARO_READ_INTERVAL_TICKS == 50
+            && LEVEL_CAL_SETTLE_SAMPLES == 500
+            && LEVEL_CAL_SAMPLES == 2000
+            && GYRO_BIAS_SAMPLES == 1000
+            && GYRO_BIAS_TIMEOUT_SAMPLES == 10_000)
 );
 
 // Setpoint smoothing parameters

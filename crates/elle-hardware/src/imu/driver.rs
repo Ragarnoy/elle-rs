@@ -9,6 +9,12 @@ use embassy_sync::channel::{Sender, TrySendError};
 use embassy_time::{Duration, Timer};
 use embedded_hal_bus::spi::ExclusiveDevice;
 
+// The IMU of the board: the same calls and the same units from either driver.
+#[cfg(not(feature = "board-rev-b"))]
+use icm426xx as chip;
+#[cfg(feature = "board-rev-b")]
+use icm45686 as chip;
+
 /// Running sums for a level calibration (raw sensor frame).
 struct LevelCalAccum {
     /// Samples seen so far, settle period included.
@@ -62,7 +68,7 @@ fn fuse_sample(
     pipeline: &mut AttitudePipeline,
     level_cal: &mut Option<LevelCalAccum>,
     mag: Option<&nalgebra::Vector3<f32>>,
-    sample: &icm426xx::Sample,
+    sample: &chip::Sample,
 ) -> AttitudeData {
     let (ax, ay, az) = sample.accel.unwrap_or((0.0, 0.0, 0.0));
     let (gx, gy, gz) = sample.gyro.unwrap_or((0.0, 0.0, 0.0));
@@ -89,8 +95,13 @@ const IMU_ERROR_THRESHOLD: u32 = 10;
 
 type SpiDev<'a> = ExclusiveDevice<spi::Spi<'a, Blocking>, Output<'a>, embassy_time::Delay>;
 
+#[cfg(not(feature = "board-rev-b"))]
+type Icm<'a> = icm426xx::ICM42686<SpiDev<'a>, icm426xx::Ready>;
+#[cfg(feature = "board-rev-b")]
+type Icm<'a> = icm45686::Icm45686<SpiDev<'a>>;
+
 pub struct Imu<'a> {
-    icm: Option<icm426xx::ICM42686<SpiDev<'a>, icm426xx::Ready>>,
+    icm: Option<Icm<'a>>,
     spi_dev: Option<SpiDev<'a>>,
     /// Bias, mount, AHRS and rate filter (`elle_control::attitude`).
     pipeline: AttitudePipeline,
@@ -107,6 +118,68 @@ pub struct Imu<'a> {
     raw_recorder: elle_control::imu_raw::Recorder,
     /// Boot-time gyro bias estimate, while it is still collecting.
     bias_est: Option<elle_control::gyro_bias::GyroBiasEstimator>,
+}
+
+/// Take half a second of samples the way `run()` does, and judge their rate
+/// (`elle_control::imu_rate`). The error is the rate measured, Hz; 0 if INT1
+/// stayed low or the reads failed.
+#[cfg(feature = "board-rev-b")]
+async fn measure_rate(icm: &mut Icm<'_>, int1: &mut Input<'_>) -> Result<(), u32> {
+    const PERIODS: u32 = icm45686::RATE_HZ / 2;
+    const TIMEOUT: Duration = Duration::from_secs(2);
+
+    let count = async {
+        icm.reset_fifo().map_err(|_| 0u32)?;
+        let mut first: Option<Instant> = None;
+        let mut samples: u32 = 0;
+        loop {
+            int1.wait_for_high().await;
+            let woke_at = Instant::now();
+            loop {
+                let more = match icm.read_sample() {
+                    Ok(Some((_, more))) => more,
+                    Ok(None) => break,
+                    // The gyro may still be starting.
+                    Err(icm45686::Error::GyroInvalid) if first.is_none() => break,
+                    Err(_) => return Err(0),
+                };
+                samples += 1;
+                if !more {
+                    break;
+                }
+            }
+            let Some(first) = first else {
+                // Count from a wake-up that found a sample, so both ends of the
+                // window are interrupt instants.
+                if samples > 0 {
+                    first = Some(woke_at);
+                    samples = 0;
+                }
+                continue;
+            };
+            if samples >= PERIODS {
+                let elapsed = (woke_at - first).as_micros();
+                return elle_control::imu_rate::check(samples, elapsed, icm45686::RATE_HZ);
+            }
+        }
+    };
+    embassy_time::with_timeout(TIMEOUT, count)
+        .await
+        .unwrap_or(Err(0))
+}
+
+/// Reset the second ICM-45686 (U6) and leave its sensors off: nothing uses it
+/// yet (proposal 0005), and it shares the SPI bus with the one that flies.
+#[cfg(feature = "board-rev-b")]
+pub fn sleep_second_imu<SPI: embedded_hal::spi::SpiDevice>(spi: SPI) {
+    if let Err(e) = icm45686::Icm45686::new(spi).sleep(&mut embassy_time::Delay) {
+        crate::elle_event!(
+            warn,
+            crate::event::EVT_IMU2_MISSING,
+            "Second IMU (U6) did not answer: {:?}",
+            Debug2Format(&e)
+        );
+    }
 }
 
 impl<'a> Imu<'a> {
@@ -140,8 +213,60 @@ impl<'a> Imu<'a> {
         }
     }
 
+    /// Initialize the ICM-45686 and check that it delivers samples at the rate
+    /// the AHRS integrates at. The magnetometer and barometer start in their own
+    /// task (`i2c_sensors`).
+    #[cfg(feature = "board-rev-b")]
+    pub async fn initialize(&mut self) -> ElleResult<()> {
+        const { core::assert!(elle_config::IMU_UPDATE_FREQUENCY_HZ == icm45686::RATE_HZ) };
+        const { core::assert!(elle_config::IMU_GYRO_FULL_SCALE_DPS == icm45686::GYRO_FULL_SCALE_DPS) };
+        const { core::assert!(elle_config::IMU_ACCEL_FULL_SCALE_G == icm45686::ACCEL_FULL_SCALE_G) };
+
+        info!("Core1: Initializing ICM-45686 IMU...");
+        self.set_led_pattern(LedPattern::SlowBlink(colors::BLUE))
+            .await;
+
+        let spi_dev = self.spi_dev.take().expect("SPI device already consumed");
+        let mut icm = icm45686::Icm45686::new(spi_dev);
+        if let Err(e) = icm.init(&mut embassy_time::Delay) {
+            crate::elle_event!(
+                error,
+                crate::event::EVT_IMU_INIT_FAILED,
+                "ICM-45686: init failed: {:?}",
+                Debug2Format(&e)
+            );
+            return Err(ImuError::InitializationFailed.into());
+        }
+        match measure_rate(&mut icm, &mut self.int1).await {
+            Ok(()) => info!("ICM-45686: initialized, sampling at 800 Hz"),
+            Err(hz) => {
+                crate::elle_event!(
+                    error,
+                    crate::event::EVT_IMU_RATE_WRONG,
+                    "ICM-45686: {} samples/s instead of {}",
+                    hz,
+                    icm45686::RATE_HZ
+                );
+                return Err(ImuError::InitializationFailed.into());
+            }
+        }
+        self.icm = Some(icm);
+
+        // `calibrated` stays false until the gyro bias has been measured at the
+        // start of `run()`.
+        {
+            let mut status = IMU_STATUS.write().await;
+            status.initialized = true;
+            status.last_update = Instant::now();
+        }
+
+        self.set_led_pattern(LedPattern::Solid(colors::GREEN)).await;
+        Ok(())
+    }
+
     /// Initialize the ICM-42686-P. The magnetometer and barometer start in their
     /// own task (`i2c_sensors`).
+    #[cfg(not(feature = "board-rev-b"))]
     pub async fn initialize(&mut self) -> ElleResult<()> {
         info!("Core1: Initializing ICM-42686-P IMU...");
         self.set_led_pattern(LedPattern::SlowBlink(colors::BLUE))
@@ -343,7 +468,7 @@ impl<'a> Imu<'a> {
                         }
                     }
                     Ok(None) => break,
-                    Err(icm426xx::Error::FifoOverflow) => {
+                    Err(chip::Error::FifoOverflow) => {
                         // FIFO overflowed — flush and restart
                         error_count = error_count.saturating_add(1);
                         let _ = icm.reset_fifo();

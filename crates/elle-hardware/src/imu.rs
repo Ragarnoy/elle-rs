@@ -139,3 +139,5 @@ mod driver;
 pub mod i2c_sensors;
 pub mod level_cal;
 pub use driver::Imu;
+#[cfg(feature = "board-rev-b")]
+pub use driver::sleep_second_imu;

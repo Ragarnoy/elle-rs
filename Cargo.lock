@@ -1326,6 +1326,7 @@ dependencies = [
  "embassy-sync",
  "embassy-time",
  "embedded-fatfs",
+ "embedded-hal 1.0.0",
  "embedded-hal-async",
  "embedded-hal-bus",
  "embedded-io-async 0.7.0",
@@ -1337,6 +1338,7 @@ dependencies = [
  "fixed",
  "heapless 0.9.3",
  "icm426xx",
+ "icm45686",
  "libm",
  "mmc5616wa",
  "nalgebra",
@@ -2261,6 +2263,14 @@ dependencies = [
  "defmt 1.2.0",
  "embedded-hal 1.0.0",
  "paste",
+]
+
+[[package]]
+name = "icm45686"
+version = "0.3.0"
+dependencies = [
+ "defmt 1.2.0",
+ "embedded-hal 1.0.0",
 ]
 
 [[package]]

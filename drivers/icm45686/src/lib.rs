@@ -1,0 +1,330 @@
+//! TDK ICM-45686 over blocking SPI: accel and gyro at 800 Hz through the FIFO.
+//!
+//! Written for the rev B board (proposal 0013), **not yet run on hardware**.
+//! Where the register values come from: [`regs`].
+//!
+//! [`Icm45686::init`] resets the chip, configures it and reads every setting
+//! back, so a wrong register stops the boot. INT1 then goes high when a sample is
+//! in the FIFO, until [`Icm45686::read_sample`] reads the status register.
+//!
+//! Units and axes are the chip's own. Values are 16-bit, and scaled as the
+//! ICM-42686 driver scales its 20-bit ones (`n × 16`), so a raw log of either
+//! chip decodes with the same constants.
+#![cfg_attr(not(test), no_std)]
+
+pub mod regs;
+
+use embedded_hal::delay::DelayNs;
+use embedded_hal::spi::SpiDevice;
+
+use regs::*;
+
+/// Samples per second.
+pub const RATE_HZ: u32 = 800;
+pub const GYRO_FULL_SCALE_DPS: f32 = 4000.0;
+pub const ACCEL_FULL_SCALE_G: f32 = 32.0;
+/// 20-bit full scale, one side: see the crate docs.
+const FULL_1SIDE_RANGE: f32 = (1 << 19) as f32;
+const GYRO_SCALE: f32 = core::f32::consts::PI / 180.0 * GYRO_FULL_SCALE_DPS / FULL_1SIDE_RANGE;
+const ACCEL_SCALE: f32 = 9.806_65 * ACCEL_FULL_SCALE_G / FULL_1SIDE_RANGE;
+
+/// Header, accel and gyro (3 × i16 each), temperature (i8), timestamp (u16).
+const FRAME_BYTES: usize = 16;
+/// Frames the 8 KB FIFO can hold. A larger count is a bus fault, not a count.
+const FIFO_FRAMES: u16 = 512;
+/// From here on the FIFO counts as overflowed (600 ms of samples).
+const FIFO_OVERFLOW_FRAMES: u16 = 480;
+/// Header: accel (6) and gyro (5) present; extended header (7) and 20-bit data
+/// (4) absent. The timestamp and rate-changed bits say nothing about validity.
+const HEADER_MASK: u8 = 0b1111_0000;
+const HEADER_ACCEL_GYRO: u8 = 0b0110_0000;
+/// The chip writes this on an axis that has no valid value.
+const INVALID: i16 = i16::MIN;
+/// The last good rate stands in for invalid gyro samples this long (50 ms).
+/// ArduPilot reports runs of 15–30 ms after a motor step.
+const GYRO_HOLD_SAMPLES: u32 = RATE_HZ / 20;
+/// INT1 high this many times in a row with nothing in the FIFO is a fault. One
+/// is normal: INT1 can rise again for a sample that is being read.
+const MAX_EMPTY_READS: u32 = 10;
+
+const RESET_POLLS: u32 = 10;
+/// Linux waits 60 ms after switching the sensors on, PX4 30 ms.
+const SENSOR_START_MS: u32 = 60;
+/// Between indirect register accesses (at least 4 µs).
+const IREG_GAP_US: u32 = 10;
+
+/// One FIFO sample, chip axes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+pub struct Sample {
+    /// m/s²; `None` when the chip marked it invalid.
+    pub accel: Option<(f32, f32, f32)>,
+    /// rad/s; the last valid rate while the chip marks it invalid, at most 50 ms.
+    pub gyro: Option<(f32, f32, f32)>,
+    pub temperature_celsius: f32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+pub enum Error<E> {
+    Bus(E),
+    /// Not an ICM-45686: what 0x72 holds, and 0x75, where the ICM-426xx family
+    /// keeps its identity (0x44: ICM-42686-P).
+    WrongChip {
+        id: u8,
+        id_426xx: u8,
+    },
+    /// The soft reset did not finish.
+    Reset,
+    /// A setting did not read back as written.
+    Setting {
+        reg: u16,
+        want: u8,
+        got: u8,
+    },
+    FifoOverflow,
+    /// More frames than the FIFO holds: the bus returned nonsense.
+    FifoCount(u16),
+    /// A frame header this configuration never produces; the FIFO was flushed.
+    FifoHeader(u8),
+    /// INT1 keeps firing but no sample arrives.
+    NoData,
+    /// Invalid gyro samples for longer than the last rate may stand in.
+    GyroInvalid,
+}
+
+pub struct Icm45686<SPI> {
+    spi: SPI,
+    last_gyro: Option<(f32, f32, f32)>,
+    gyro_held: u32,
+    empty_reads: u32,
+}
+
+type Res<T, SPI> = Result<T, Error<<SPI as embedded_hal::spi::ErrorType>::Error>>;
+
+impl<SPI: SpiDevice> Icm45686<SPI> {
+    pub const fn new(spi: SPI) -> Self {
+        Self {
+            spi,
+            last_gyro: None,
+            gyro_held: 0,
+            empty_reads: 0,
+        }
+    }
+
+    /// Reset and configure the chip, and check every setting. INT1 is live and
+    /// the FIFO fills from here on.
+    pub fn init(&mut self, delay: &mut impl DelayNs) -> Res<(), SPI> {
+        self.reset(delay)?;
+
+        self.write(PWR_MGMT0, PWR_LOW_NOISE)?;
+        delay.delay_ms(SENSOR_START_MS);
+
+        self.modify_ireg(delay, GYRO_SRC_CTRL, GYRO_SRC_MASK, GYRO_SRC_FILTERED)?;
+        self.modify_ireg(delay, ACCEL_SRC_CTRL, ACCEL_SRC_MASK, ACCEL_SRC_FILTERED)?;
+
+        self.write(GYRO_CONFIG0, MAX_RANGE_800_HZ)?;
+        self.write(ACCEL_CONFIG0, MAX_RANGE_800_HZ)?;
+        self.write(FIFO_CONFIG4, FIFO_TIMESTAMP)?;
+        self.reset_fifo()?;
+        self.write(INT1_CONFIG2, INT1_HIGH_LATCHED_PUSH_PULL)?;
+        // The whole register: reset-done may be enabled after a reset.
+        self.write(INT1_CONFIG0, INT_FIFO_THRESHOLD)?;
+
+        for (reg, want) in [
+            (PWR_MGMT0, PWR_LOW_NOISE),
+            (GYRO_CONFIG0, MAX_RANGE_800_HZ),
+            (ACCEL_CONFIG0, MAX_RANGE_800_HZ),
+            (FIFO_CONFIG4, FIFO_TIMESTAMP),
+            (FIFO_CONFIG0, FIFO_STOP_ON_FULL_8K),
+            (FIFO_CONFIG3, FIFO_ACCEL_GYRO_ON),
+            (INT1_CONFIG2, INT1_HIGH_LATCHED_PUSH_PULL),
+            (INT1_CONFIG0, INT_FIFO_THRESHOLD),
+            (FIFO_THRESHOLD_LOW, 1),
+            (FIFO_THRESHOLD_HIGH, 0),
+            (FIFO_CONFIG2, FIFO_AT_LEAST),
+        ] {
+            let mut got = self.read(reg)?;
+            if reg == FIFO_CONFIG2 {
+                // How long the flush bit reads back is not documented.
+                got &= !FIFO_FLUSH;
+            }
+            if got != want {
+                return Err(Error::Setting {
+                    reg: reg.into(),
+                    want,
+                    got,
+                });
+            }
+        }
+        Ok(())
+    }
+
+    /// Reset the chip and leave both sensors off, so it stays quiet on a shared
+    /// bus.
+    pub fn sleep(&mut self, delay: &mut impl DelayNs) -> Res<(), SPI> {
+        self.reset(delay)?;
+        self.write(PWR_MGMT0, 0)?;
+        match self.read(PWR_MGMT0)? {
+            0 => Ok(()),
+            got => Err(Error::Setting {
+                reg: PWR_MGMT0.into(),
+                want: 0,
+                got,
+            }),
+        }
+    }
+
+    /// Drop everything in the FIFO and start it again.
+    pub fn reset_fifo(&mut self) -> Res<(), SPI> {
+        self.write(FIFO_CONFIG3, 0)?;
+        self.write(FIFO_CONFIG0, FIFO_BYPASS_8K)?;
+        self.write(FIFO_CONFIG2, FIFO_FLUSH | FIFO_AT_LEAST)?;
+        self.write(FIFO_THRESHOLD_LOW, 1)?;
+        self.write(FIFO_THRESHOLD_HIGH, 0)?;
+        self.write(FIFO_CONFIG0, FIFO_STOP_ON_FULL_8K)?;
+        self.write(FIFO_CONFIG3, FIFO_ACCEL_GYRO)?;
+        self.write(FIFO_CONFIG3, FIFO_ACCEL_GYRO_ON)
+    }
+
+    /// Release INT1 and take the oldest sample, with whether more are waiting.
+    /// `None`: the FIFO is empty.
+    pub fn read_sample(&mut self) -> Res<Option<(Sample, bool)>, SPI> {
+        // Status first: a sample that arrives after this raises INT1 again.
+        let status = self.read(INT1_STATUS0)?;
+        // The first read of the count can be stale (erratum AN-000364 2.2, as
+        // cited by PX4): use the second.
+        self.fifo_count()?;
+        let count = self.fifo_count()?;
+        if count > FIFO_FRAMES {
+            return Err(Error::FifoCount(count));
+        }
+        if status & INT_FIFO_FULL != 0 || count >= FIFO_OVERFLOW_FRAMES {
+            return Err(Error::FifoOverflow);
+        }
+        if count == 0 {
+            self.empty_reads = self.empty_reads.saturating_add(1);
+            return if self.empty_reads > MAX_EMPTY_READS {
+                Err(Error::NoData)
+            } else {
+                Ok(None)
+            };
+        }
+
+        let mut buf = [0u8; 1 + FRAME_BYTES];
+        buf[0] = FIFO_DATA | READ;
+        self.spi.transfer_in_place(&mut buf).map_err(Error::Bus)?;
+        let header = buf[1];
+        if header & HEADER_MASK != HEADER_ACCEL_GYRO {
+            // Out of step with the frames: only a flush realigns.
+            self.reset_fifo()?;
+            return Err(Error::FifoHeader(header));
+        }
+        self.empty_reads = 0;
+
+        let axis = |i: usize| i16::from_le_bytes([buf[2 + 2 * i], buf[3 + 2 * i]]);
+        let accel = scaled([axis(0), axis(1), axis(2)], ACCEL_SCALE);
+        let gyro = match scaled([axis(3), axis(4), axis(5)], GYRO_SCALE) {
+            Some(g) => {
+                self.gyro_held = 0;
+                self.last_gyro = Some(g);
+                g
+            }
+            None => {
+                self.gyro_held = self.gyro_held.saturating_add(1);
+                match self.last_gyro {
+                    Some(g) if self.gyro_held <= GYRO_HOLD_SAMPLES => g,
+                    _ => return Err(Error::GyroInvalid),
+                }
+            }
+        };
+        Ok(Some((
+            Sample {
+                accel,
+                gyro: Some(gyro),
+                // 8-bit in the frame: 0.5 °C steps about 25 °C (Linux).
+                temperature_celsius: f32::from(buf[14] as i8) / 2.0 + 25.0,
+            },
+            count > 1,
+        )))
+    }
+
+    fn reset(&mut self, delay: &mut impl DelayNs) -> Res<(), SPI> {
+        let mut id = self.read(WHO_AM_I)?;
+        for _ in 0..2 {
+            if id != WHO_AM_I_ICM45686 {
+                delay.delay_ms(1);
+                id = self.read(WHO_AM_I)?;
+            }
+        }
+        if id != WHO_AM_I_ICM45686 {
+            let id_426xx = self.read(WHO_AM_I_426XX)?;
+            return Err(Error::WrongChip { id, id_426xx });
+        }
+        self.write(REG_MISC2, SOFT_RESET)?;
+        for _ in 0..RESET_POLLS {
+            delay.delay_ms(1);
+            if self.read(WHO_AM_I)? == WHO_AM_I_ICM45686 && self.read(REG_MISC2)? & SOFT_RESET == 0
+            {
+                return Ok(());
+            }
+        }
+        Err(Error::Reset)
+    }
+
+    fn fifo_count(&mut self) -> Res<u16, SPI> {
+        let mut buf = [FIFO_COUNT | READ, 0, 0];
+        self.spi.transfer_in_place(&mut buf).map_err(Error::Bus)?;
+        Ok(u16::from_le_bytes([buf[1], buf[2]]))
+    }
+
+    fn read(&mut self, reg: u8) -> Res<u8, SPI> {
+        let mut buf = [reg | READ, 0];
+        self.spi.transfer_in_place(&mut buf).map_err(Error::Bus)?;
+        Ok(buf[1])
+    }
+
+    fn write(&mut self, reg: u8, value: u8) -> Res<(), SPI> {
+        self.spi.write(&[reg, value]).map_err(Error::Bus)
+    }
+
+    fn read_ireg(&mut self, delay: &mut impl DelayNs, reg: u16) -> Res<u8, SPI> {
+        let [hi, lo] = reg.to_be_bytes();
+        self.spi.write(&[IREG_ADDR, hi, lo]).map_err(Error::Bus)?;
+        delay.delay_us(IREG_GAP_US);
+        let value = self.read(IREG_DATA)?;
+        delay.delay_us(IREG_GAP_US);
+        Ok(value)
+    }
+
+    /// Set the `mask` bits of an indirect register to `bits` and check them.
+    fn modify_ireg(
+        &mut self,
+        delay: &mut impl DelayNs,
+        reg: u16,
+        mask: u8,
+        bits: u8,
+    ) -> Res<(), SPI> {
+        let want = self.read_ireg(delay, reg)? & !mask | bits;
+        let [hi, lo] = reg.to_be_bytes();
+        self.spi
+            .write(&[IREG_ADDR, hi, lo, want])
+            .map_err(Error::Bus)?;
+        delay.delay_us(IREG_GAP_US);
+        let got = self.read_ireg(delay, reg)?;
+        if got & mask == bits {
+            Ok(())
+        } else {
+            Err(Error::Setting { reg, want, got })
+        }
+    }
+}
+
+/// 16-bit axes in units of `scale`, or `None` if the chip marked any invalid.
+fn scaled(v: [i16; 3], scale: f32) -> Option<(f32, f32, f32)> {
+    if v.contains(&INVALID) {
+        return None;
+    }
+    let f = |x: i16| (i32::from(x) * 16) as f32 * scale;
+    Some((f(v[0]), f(v[1]), f(v[2])))
+}

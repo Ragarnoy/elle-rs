@@ -116,7 +116,7 @@ fn seeded_pipelines_replay_identically() {
     b.set_quat(seed);
     let mag = Vector3::new(0.2, 0.05, -0.4);
     for i in 0..2000 {
-        let t = i as f32 * 1e-3;
+        let t = i as f32 / elle_config::IMU_UPDATE_FREQUENCY_HZ as f32;
         let gyro = Vector3::new(0.3 * (7.0 * t).sin(), 0.1 * (3.0 * t).cos(), 0.05);
         let accel = Vector3::new(0.5 * (5.0 * t).sin(), 0.3, G);
         let m = (i % 100 < 50).then_some(&mag);
@@ -130,7 +130,7 @@ mod turn_comp {
     use nalgebra::Vector3;
 
     const G: f32 = 9.806_65;
-    const SAMPLES_PER_S: usize = 1000;
+    const SAMPLES_PER_S: usize = elle_config::IMU_UPDATE_FREQUENCY_HZ as usize;
 
     #[test]
     fn usable_speed_needs_fresh_pvt_and_flying_speed() {
@@ -204,7 +204,8 @@ mod turn_comp {
         let mut gate = AccelGate::new(Some(0.25));
         // 3 m/s² of 150 Hz vibration on 1 g: stays open.
         let tripped = (0..SAMPLES_PER_S).any(|i| {
-            let vib = 3.0 * (2.0 * core::f32::consts::PI * 150.0 * i as f32 / 1000.0).sin();
+            let vib =
+                3.0 * (2.0 * core::f32::consts::PI * 150.0 * i as f32 / SAMPLES_PER_S as f32).sin();
             gate.skip(&Vector3::new(vib, vib, G))
         });
         assert!(!tripped);

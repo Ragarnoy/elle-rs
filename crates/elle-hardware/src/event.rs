@@ -218,6 +218,12 @@ pub const EVT_FLASH_REFUSED_ESC_CONFIG: u16 = 178;
 /// This build may not arm (`ARMING_ALLOWED`: rev B, bench gates not passed). At
 /// boot, and at every refused arm.
 pub const EVT_ARM_LOCKED_BOARD: u16 = 180;
+// 181 reserved: this image is for the other board revision.
+/// The IMU does not deliver samples at the rate the AHRS integrates at: the boot
+/// stops there (rev B).
+pub const EVT_IMU_RATE_WRONG: u16 = 182;
+/// The second IMU (U6) did not answer at boot. Nothing uses it yet (rev B).
+pub const EVT_IMU2_MISSING: u16 = 183;
 
 // ---------------------------------------------------------------------------
 // Macro

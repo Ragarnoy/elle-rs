@@ -1,0 +1,15 @@
+[package]
+name = "icm45686"
+version.workspace = true
+edition.workspace = true
+description = "Blocking SPI driver for the TDK ICM-45686 IMU: accel and gyro at 800 Hz through the FIFO"
+
+[dependencies]
+embedded-hal = "1.0"
+
+[features]
+defmt = ["dep:defmt"]
+
+[dependencies.defmt]
+version = "1.0"
+optional = true

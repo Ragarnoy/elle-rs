@@ -17,6 +17,8 @@ embassy-futures = { workspace = true }
 embassy-dshot = { workspace = true }
 
 icm426xx = { workspace = true }
+icm45686 = { workspace = true, optional = true }
+embedded-hal = { version = "1.0", optional = true }
 bmp390 = { workspace = true }
 crsf = { workspace = true }
 mmc5616wa = { workspace = true }
@@ -102,6 +104,9 @@ esc-config = ["dep:esc-session", "dep:esc-onewire-rp", "dep:esc-config-icd", "de
 # The IMU's double-tap detection is never enabled: no tap, no event 120, no
 # calibration gesture (elle-app/tap-cal-lock). Event 121 at boot says so.
 tap-cal-lock = []
+# Rev B board (elle-app/board-rev-b, proposal 0013): the ICM-45686 driver. The
+# chip has no counterpart of the ICM-42686's tap registers.
+board-rev-b = ["dep:icm45686", "dep:embedded-hal", "tap-cal-lock"]
 single-engine = []  # Single-engine platform (dart) — uses dshot_single_task instead of dshot_task
 
 [lib]

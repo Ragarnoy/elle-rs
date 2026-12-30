@@ -233,6 +233,10 @@ async fn main(spawner: Spawner) {
     spawner.spawn(supervisor_task().unwrap());
 
     info!("Core0: Spawning Core1 for IMU");
+    #[cfg(feature = "board-rev-b")]
+    let imu2_cs = p.PIN_6;
+    #[cfg(not(feature = "board-rev-b"))]
+    let imu2_cs = ();
     // Spawn IMU task on core1
     spawn_core1(
         p.CORE1,
@@ -243,7 +247,7 @@ async fn main(spawner: Spawner) {
                 spawner.spawn(
                     elle_app::tasks::imu_task(
                         spawner, p.I2C0, p.PIN_8, p.PIN_9, p.SPI0, p.PIN_0, p.PIN_1, p.PIN_2,
-                        p.PIN_3, p.PIN_5,
+                        p.PIN_3, p.PIN_5, imu2_cs,
                     )
                     .unwrap(),
                 );

@@ -27,6 +27,12 @@ bind_interrupts!(struct I2cIrqs {
 });
 
 #[allow(clippy::too_many_arguments)]
+/// Chip select of the second IMU (U6), on the same SPI bus. Rev A has none.
+#[cfg(feature = "board-rev-b")]
+pub type SecondImuCs = Peri<'static, embassy_rp::peripherals::PIN_6>;
+#[cfg(not(feature = "board-rev-b"))]
+pub type SecondImuCs = ();
+
 #[embassy_executor::task]
 pub async fn imu_task(
     spawner: Spawner,
@@ -42,6 +48,7 @@ pub async fn imu_task(
     spi_mosi: Peri<'static, PIN_3>,
     // INT1 (DATA_RDY interrupt)
     int1_pin: Peri<'static, PIN_5>,
+    imu2_cs: SecondImuCs,
 ) {
     info!("Core1: IMU task starting");
 
@@ -63,9 +70,28 @@ pub async fn imu_task(
         spi_config.polarity = rp_spi::Polarity::IdleLow;
         spi_config.phase = rp_spi::Phase::CaptureOnFirstTransition;
 
+        // Neither chip select has a pull-up on rev B, so both IMUs are selected
+        // until their pins are driven: do it before the first SPI clock.
+        #[cfg(feature = "board-rev-b")]
+        let mut cs2 = Output::new(imu2_cs, Level::High);
+        #[cfg(not(feature = "board-rev-b"))]
+        let () = imu2_cs;
+
         let spi_bus =
             rp_spi::Spi::new_blocking(spi, spi_sck, spi_mosi, spi_miso, spi_config).unwrap();
         let cs = Output::new(spi_cs, Level::High);
+
+        #[cfg(feature = "board-rev-b")]
+        let spi_bus = {
+            let mut bus = spi_bus;
+            elle_hardware::imu::sleep_second_imu(
+                ExclusiveDevice::new(&mut bus, &mut cs2, embassy_time::Delay).unwrap(),
+            );
+            // Dropping the pin would release it and select U6 again.
+            core::mem::forget(cs2);
+            bus
+        };
+
         let spi_dev = ExclusiveDevice::new(spi_bus, cs, embassy_time::Delay).unwrap();
         let int1 = Input::new(int1_pin, Pull::None);
 

@@ -16,6 +16,7 @@ pub mod frame_buf;
 pub mod governor;
 pub mod gyro_bias;
 pub mod heading;
+pub mod imu_rate;
 pub mod imu_raw;
 pub mod level_cal;
 pub mod mag;
