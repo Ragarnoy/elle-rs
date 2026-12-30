@@ -2,7 +2,7 @@
 
 | | |
 |-|-|
-| Status | Draft, implemented on branch `mag-axes`: bench 0.1.5 a passed; b and c to redo in one session (c shows the alignment in the dip but missed its yaw and tilt criteria); Accepted after both |
+| Status | Draft, but merged to master 2026-12-21 and active in every eagle build: bench 0.1.5 a passed; b and c to redo in one session (c shows the alignment in the dip but missed its yaw and tilt criteria); Accepted after both. No Stabilized flight on the eagle until the bench and Manual-flight gate in "Flight-safety risks" passes |
 | Airframes | both (eagle first; dart after its own gate, below) |
 | Date | 2026-11-14 |
 | Version impact | patch ([rules](../VERSIONING.md#bump-rules), 0.x): a fix. No RPC type, flash entry, event code or ULog field changes meaning (`imu_raw_mag` stays "the vector as fed"); one ULog info entry is added |

@@ -8,13 +8,14 @@ pub const ULOG_CHUNK_SIZE: usize = 4096;
 pub const ULOG_WRITE_CHUNK_SIZE: usize = 512;
 
 /// ULog logger internal buffer size: records batch here and go to the channel in
-/// 512 B chunks at 75 % full. At ~17.7 kB/s that is ~9 flushes a second.
+/// 512 B chunks at 75 % full. At ~30 kB/s that is ~20 flushes a second.
 pub const ULOG_LOGGER_BUFFER_SIZE: usize = 2048;
 /// Chunks queued between the logger and the SD writer: 64 × 512 B = 32 KB, about
-/// 1.8 s of recording at the ~17.7 kB/s measured in LOG_0058. It has to cover the
+/// 1.1 s of recording at the ~30 kB/s every build logs. It has to cover the
 /// card's internal busy periods (garbage collection, FAT updates), which run to a
-/// few hundred ms: with 8 slots (4 KB, ~230 ms) LOG_0058 lost 95–180 ms of records
-/// four times in two seconds while the loop kept running. Static RAM, ~33 KB.
+/// few hundred ms: with 8 slots (4 KB, ~230 ms at its ~17.7 kB/s) LOG_0058 lost
+/// 95–180 ms of records four times in two seconds while the loop kept running.
+/// Static RAM, ~33 KB.
 #[cfg(not(feature = "imu-raw-log"))]
 pub const ULOG_WRITE_CHANNEL_DEPTH: usize = 64;
 /// `imu-raw-log` builds add ~20 kB/s of raw IMU records on top of the ~30 kB/s

@@ -69,8 +69,8 @@ the trim ends near 0 and no throw is lost.
 - **N1. Unhook the pushrod** (clevis off the horn) on the side being set up. A new
   servo off center can drive the surface into a stop at full throw.
 - **N2. True 1500 µs.** Command the offset that cancels the built-in trim:
-  `L = −trim_L / 5`, `R = +trim_R / 5` (eagle 150 / −100 → `L = −30`, `R = −20`;
-  dart 100 / −95 → `L = −20`, `R = −19`; recompute from the source). Hold it,
+  `L = −trim_L / 5`, `R = +trim_R / 5`, with the airframe's `ELEVON_LEFT_TRIM_US` and
+  `ELEVON_RIGHT_TRIM_US` as they are in `elle-config/src/lib.rs` now. Hold it,
   `read controller`: both must read **1500**. If not, move by ±1 unit until they do.
   Quote it. This offset command, not `set_elevons(0, 0)`, is "center" for the rest of
   this mode.
@@ -92,8 +92,8 @@ the trim ends near 0 and no throw is lost.
 - **R2. Direction.** `set_elevons(+20, 0, hold_s=60)`: "Did the left elevon go up or
   down?" Then `set_elevons(0, +20, hold_s=60)` for the right. Record it. Turn the
   operator's "higher / lower" into a step sign from this alone, never from the
-  comments in `elle-config` (the dart's right comment, "Raises right elevon" on −95,
-  has misled before).
+  comments in `elle-config` (the dart's right comment, "Raises right elevon" on a
+  negative trim, has misled before).
 - **R3. Search, one side at a time**, the other side at its center (0, or its N2
   offset).
   - Start at center. Ask: "Left elevon against the straightedge: higher, lower, or
@@ -126,8 +126,8 @@ the trim ends near 0 and no throw is lost.
     inline `// + raises…` comments matching what R2 found.
   - Add a line to the history comment above: date, old → new, "flush on the bench
     (servo-zeroing)", re-zero or new install, backlash noted.
-  - If the eagle's trims changed, update the quoted mixer stops ("left 0.7 / right
-    0.8") in the `ELEVON_*_MIX_MAX` comment in `elle-config/src/lib.rs` and in
+  - If the eagle's trims changed, update the quoted mixer stops ("left …,
+    right …") in the `ELEVON_*_MIX_MAX` comment in `elle-config/src/lib.rs` and in
     `CLAUDE.md` (Controller section). Grep `docs/` for them too.
   - Add a `CHANGELOG.md` `Unreleased` / `Changed` line: "<Airframe> elevon trims left
     a → b µs, right c → d µs (tuning, <airframe> only): flush on the bench

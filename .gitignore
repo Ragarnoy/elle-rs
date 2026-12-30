@@ -4,3 +4,4 @@
 crates/elle-eagle/logs/
 *.ulg
 .DS_Store
+__pycache__/

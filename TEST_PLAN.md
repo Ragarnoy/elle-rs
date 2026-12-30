@@ -19,8 +19,14 @@ arming, failsafe, LEDs and event codes work is in
 - Probe-rs debug probe connected (RPC tests only)
 - Keep the aircraft still for ~1 s after every power-up (gyro bias; LED goes solid green,
   or solid purple in RPC builds)
+- Then wait until the attitude on the radio or in the TUI reads level (pitch and roll
+  within ~2° of their usual value there) before arming or selecting Stabilized: it can be
+  tens of degrees off for the first 40–50 s, and the solid LED does not mean it has settled
+  ([OPERATIONS.md, Boot](docs/OPERATIONS.md#boot))
 - **Arming** is a gesture: throttle above ~30 %, then back to zero. Written "arm (gesture)"
-  below. Kill, failsafe and every disarm require a new gesture.
+  below. Kill, failsafe and every disarm of an armed aircraft require a new gesture if the
+  stick is at zero; a stick still up can arm on just being lowered
+  ([Known hazards](docs/OPERATIONS.md#known-hazards)).
 
 ## Build Commands
 
@@ -96,15 +102,24 @@ their rows are assisted through the defmt log (`log`, `wait_log`) or checked fro
 
 ## Part 0: Untested Changes (bench session before the next flight)
 
-**Nothing merged since the 200 Hz loop (#33) has run on the aircraft.** That covers the
-200 Hz control loop and the 100 Hz logging it now uses (#33), navigation observation and
+**The rows below have not been run in full since the 200 Hz loop (#33).** The aircraft has
+run since: field session 2026-10-03 (v0.3.0, which has everything listed next) and eagle bench
+sessions in November (results in proposals 0002, 0007, 0008 and 0010). What this session covers:
+the 200 Hz control loop and the 100 Hz logging it now uses (#33), navigation observation and
 the reworked GNSS data (#34), and the `imu-replay` branch, which moved the attitude
 fusion into `elle-control`, swapped the filter library (`ahrs` → uf-ahrs) and added turn
 compensation (off). That changes the code Stabilized flies on. Host tests show the
 fusion is unchanged (bit-identical after the move, within 3e-5° after the swap, and
 compensation off is the plain filter bit for bit), but only the aircraft can confirm it.
-Turning compensation on is Part 7, after this session. The `elle mcp` server has
-not touched the hardware either: Part 8, before using it for anything else.
+Turning compensation on is Part 7, after this session. The `elle mcp` server is checked
+in Part 8, before using it for anything else.
+
+**No Stabilized (or AltitudeHold) flight on the eagle until proposal
+[0010](docs/changes/0010-mag-axis-alignment.md)'s gate passes.** Its mag axis change
+(`MAG_AXES_YAW_DEG` 90) is active in every eagle build from master. In order: 0.1.5 c
+(missed its criteria on 2026-11-14, to redo), Part 1.3 and 0.1 on the bench, then a flight
+in Manual with `imu-raw-log` (or the 7.2 vehicle test), replayed with `--compare` and
+`--mag-axes -90`.
 
 Run this session in order on the **eagle**, props off, then 0.1–0.4 on the dart. Stop at
 the first failure. **No flight until 0.1–0.4 pass.** Copy the logs into `logs/` and
@@ -124,7 +139,7 @@ PY=logs/.venv/bin/python; LOG=.claude/skills/flight-logs/elle_log.py
 | 2 | Tilt nose up, nose down, right wing down, left wing down, ~20° each, on **each airframe** | Pitch positive nose up, roll positive right wing down (CRSF attitude on the radio, then `attitude_data`). Eagle 2026-10-02 before proposal 0003: pitch and roll both reversed (board turned round) | | [ ] |
 | 3 | Part 1.3 in full (Stabilized, armed, in hand) | All seven rows as before: corrects against the tilt, D damps quick rotations | | [ ] |
 | 4 | Rotate 360° in yaw on the bench, slowly | Yaw follows and returns to within ~5° of the start; no jump when the mag reading updates | | [ ] |
-| 5 | **Eagle only** until the dart gate of proposal 0010 (magnet removed, ground tumble; the dart keeps `MAG_AXES_YAW_DEG` 0 and its board yaw differs, so these expected values don't apply to it). Mag axes (proposal 0010), flight build with `imu-raw-log`, **no probe**, ~1 m from the bench, PSU and steel, holds rested ~10 s on something non-metallic (not the bench table: it reads 0.35 G against ~0.43 G in the hand). a) mag cal tumble at the spot (113) first; b) **≥ 90 s after boot** (the attitude is still converging from its north-facing start before that), level, nose at phone-compass N, E, S, W; c) at one heading: level, nose up 30°, nose down 30°, each wing down 30° | a) `tools/elle-replay/scripts/mag_gyro_fit.py` on the tumble picks (−my, +mx, +mz) (its mirror always ties), ≤ 0.01 G; b) yaw ≈ 180° − bearing (180, 90, 0, −90°) ± 10° (before proposal 0006); c) yaw within ± 5° of level, dip within ± 3°, tilt error vs accel ≤ 1° (`examples/mag_axes_still.rs` with `REST_TRACE=1`, and `STILL_DPS=6 STILL_S=1` for hand-held holds; the firmware column is the aligned mapping, `--mag-axes -90` gives the old) | | [ ] |
+| 5 | **Eagle only** until the dart gate of proposal 0010 (magnet removed, ground tumble; the dart keeps `MAG_AXES_YAW_DEG` 0 and its board yaw differs, so these expected values don't apply to it). Mag axes (proposal 0010), flight build with `imu-raw-log`, **no probe**, ~1 m from the bench, PSU and steel, holds rested ~10 s on something non-metallic (not the bench table: it reads 0.35 G against ~0.43 G in the hand). a) mag cal tumble at the spot (113) first; b) **≥ 90 s after boot** (the attitude is still converging from its yaw-0 start before that), level, nose at phone-compass N, E, S, W; c) at one heading: level, nose up 30°, nose down 30°, each wing down 30° | a) `tools/elle-replay/scripts/mag_gyro_fit.py` on the tumble picks (−my, +mx, +mz) (its mirror always ties), ≤ 0.01 G; b) yaw ≈ 180° − bearing (180, 90, 0, −90°) ± 10° (before proposal 0006); c) yaw within ± 5° of level, dip within ± 3°, tilt error vs accel ≤ 1° (`examples/mag_axes_still.rs` with `REST_TRACE=1`, and `STILL_DPS=6 STILL_S=1` for hand-held holds; the firmware column is the aligned mapping, `--mag-axes -90` gives the old) | | [ ] |
 
 ### 0.2 Timing and logging (normal flight build)
 
@@ -158,7 +173,7 @@ PY=logs/.venv/bin/python; LOG=.claude/skills/flight-logs/elle_log.py
 Only after 0.1–0.4 pass. If 0.4 passed, fly the `imu-raw-log` build (it flies the same
 code, only logs more); otherwise the normal build. Turn compensation stays off: this
 flight is the data for Part 7. Manual take-off, then Stabilized with
-Manual ready. Collect, in this order, stopping at anything unusual:
+Manual ready (eagle: all in Manual until 0010's gate above has passed). Collect, in this order, stopping at anything unusual:
 
 1. Straight legs both ways, 20 s each.
 2. Steady turns at ~15°, ~30°, ~45°, each direction, 20 s each.
@@ -475,8 +490,8 @@ Flash `--no-default-features --features rpc-control,gnss`, launch TUI.
 |---|---------------------------|-------------------------------------------|------|
 | 1 | `mode stab`, `arm`        | Attitude controller active                | [ ]  |
 | 2 | `elevon 0 0`              | Setpoint near 0/0, PID corrections small  | [ ]  |
-| 3 | `elevon 50 0`             | Pitch setpoint ~12.5° (50% of 25°; eagle ~7.5°) | [ ]  |
-| 4 | `elevon 0 50`             | Roll setpoint ~22.5° (50% of 45°)         | [ ]  |
+| 3 | `elevon 50 50`            | Pitch setpoint ~12.5° (50% of 25°; eagle ~7.5°) | [ ]  |
+| 4 | `elevon -50 50`           | Roll setpoint ~22.5° (50% of 45°)         | [ ]  |
 | 5 | `elevon 0 0` → tilt board | PID corrections respond to attitude error | [ ]  |
 
 ---
@@ -521,13 +536,15 @@ Plot `commands.pitch` vs `commands.elevon_left_us` and `commands.elevon_right_us
 Plot `attitude_data.pitch` vs `commands.pitch_correction` during Stabilized mode
 (`commands.attitude_mode == 1`):
 
-Note: positive pitch_correction = elevons UP = nose-down push (correct). The PID
-works on raw attitude; `PITCH_INVERT` only flips the stick. `controller` has the same
+Note: positive pitch_correction = both elevons up = nose-up push. The PID computes
+setpoint − attitude, so with the stick centred the correction has the opposite sign to
+the tilt: nose up gives a negative correction, both elevons down
+(`commands.elevon_*_us` below 1500), as in 1.3 row 1. It works on raw attitude; `PITCH_INVERT` only flips the stick. `controller` has the same
 correction split into P/I/D terms.
 
 | # | Check                            | Expected                                             | Pass |
 |---|----------------------------------|------------------------------------------------------|------|
-| 1 | Positive pitch (nose up tilt)    | Positive pitch_correction (elevons up = nose down)   | [x]  |
+| 1 | Positive pitch (nose up tilt)    | Negative pitch_correction (elevons down = nose down) | [ ]  |
 | 2 | Positive roll (right tilt)       | Correction opposes tilt direction                    | [x]  |
 | 3 | Corrections track tilt magnitude | Larger tilt = larger correction                      | [x]  |
 
@@ -568,9 +585,9 @@ Plot `autotune_status` fields:
 |---|--------------------------------------------|----------------------------------------|------|
 | 1 | system_status.loop_time_us: max            | < 5000 µs (5ms budget)                 | [ ]  |
 | 2 | system_status.loop_time_us: average        | < 5000 µs (comfortable margin)         | [ ]  |
-| 3 | controller.dt_us                           | ~12000, no gaps > 24000                | [ ]  |
+| 3 | controller.dt_us                           | ~5000, no gaps > 10000 while armed     | [ ]  |
 | 4 | controller.att_age_us                      | < 2000 (fresh attitude every tick)     | [ ]  |
-| 5 | During autotune: loop_time_us not elevated | < 12000 µs (no performance regression) | [ ]  |
+| 5 | During autotune: loop_time_us not elevated | < 5000 µs (no performance regression)  | [ ]  |
 
 ---
 
@@ -624,6 +641,9 @@ does nothing there):
 | 2 | Power on while moving it for > 10 s      | Event 47; LED keeps pulsing; TUI not "Cal"                 | [ ]  |
 
 ### 6.5 Heading Hold (CH5, Stabilized)
+
+Flight build: RPC builds don't read CH5. Row 2 fails on today's firmware, which banks the
+wrong way ([Known hazards](docs/OPERATIONS.md#known-hazards)).
 
 | # | Action                                   | Expected                                                     | Pass |
 |---|------------------------------------------|--------------------------------------------------------------|------|
@@ -699,7 +719,8 @@ differently; the build records more and logs `attitude_data` at 50 Hz.
 
 ### 6.11 ESC Configuration from the TUI (RPC build, props off; proposal 0002)
 
-Not run on hardware yet. Run the esc-config-rs relay's bench regression on the same
+Run on the eagle on 2026-11-11 (proposal 0002, Open questions: rows 2 and 8, except row 2's
+logic-analyser timing); the other rows and the dart are due. Run the esc-config-rs relay's bench regression on the same
 ESC first, and keep a relay backup of each ESC for rows 2–3. Procedure:
 [OPERATIONS.md](docs/OPERATIONS.md#esc-configuration-bench).
 

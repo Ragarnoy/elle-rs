@@ -2,7 +2,7 @@
 
 | | |
 |-|-|
-| Status | Accepted |
+| Status | Implemented: run on the eagle 2026-11-11 (Open questions); the rest of TEST_PLAN 6.11 and the dart due |
 | Airframes | both (eagle: two ESCs; dart: one) |
 | Date | 2026-10-02, rewritten 2026-11-11 |
 | Version impact | patch ([rules](../VERSIONING.md#bump-rules), 0.x): additive only (new endpoints, new event codes, a new RPC-build mode); no existing type or code changes; flight builds unchanged |
@@ -47,7 +47,7 @@ snapshot ESC settings too, for example next to a governor sweep.
 | ESC-config mode, boot | — | No DShot program is loaded and no DShot is ever sent. The engine pins idle high (one-wire UART). The LED double-blinks orange; CRSF flight-mode text `ESCCFG`. About 2 s later each ESC, seeing no signal, resets itself into its bootloader and stays there because the line is high (see [Bootloader entry](#bootloader-entry)). No power cycle: the battery stays connected (it also powers the FC through the ESCs' 5 V). |
 | ESC-config mode, flash-writing RPCs (PID save, calibration clears, ULog erase) and level cal | — | Refused (event 178), so no flash operation can pause the ESC link |
 | ESC-config mode, `Arm` / RC arming gesture / throttle | — | Arming refused (event 172); throttle has no output path |
-| ESC-config mode, elevons | — | As in any RPC build: `SetElevons` and Stabilized still move surfaces disarmed. Not changed. |
+| ESC-config mode, elevons | — | As in any RPC build: `SetElevons` in Manual still moves surfaces disarmed; Stabilized holds them centred while disarmed. Not changed. |
 | ESC-config mode, `elle/esc/mode/exit` | — | Each connected ESC is sent Run (app starts), then the MCU reboots normally |
 | ESC-config mode, any other reset or power cycle | — | Normal boot (the flag is gone). The ESCs should start their app on their own (see Open questions 2). |
 
@@ -360,10 +360,9 @@ calibration save in flight when the switch reboots is cut as by any reset, which
 ## Prerequisites (esc-config-rs)
 
 - The bench regression and entry checklist in `esc-config-rs/docs/REVAMP.md`
-  (Phase 1 bench, Phase 3 regression) pass on a real ESC. Nothing has run on
-  hardware yet. **This gates Verified** (with TEST_PLAN 6.11). Its entry check gains
-  the signal-timeout case: ESC app running, line driven high with no DShot →
-  bootloader within ~2 s.
+  (Phase 1 bench, Phase 3 regression) pass on a real ESC. **This gates Verified**
+  (with TEST_PLAN 6.11). Its entry check gains the signal-timeout case: ESC app
+  running, line driven high with no DShot → bootloader within ~2 s.
 - Done: the host policy is pure functions in `esc_protocol::policy`, on
   esc-config-rs branch `elle-integration` (`1dcff3f`), which Elle pins by rev. That
   branch must not be rebased or deleted until it is merged or tagged; then Elle pins

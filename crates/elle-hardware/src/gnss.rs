@@ -66,8 +66,8 @@ pub struct GnssData {
     /// True while NAV-PVT is arriving; false when the GGA fallback is driving.
     ///
     /// Polled rather than inferred from a boot event: the RTT attach takes long
-    /// enough that one-shot boot messages are easily missed, and `LogTopic` is
-    /// `BlockIfFull` with a 16-slot upstream channel, so early events can be
+    /// enough that one-shot boot messages are easily missed: the RTT channel is
+    /// `NoBlockSkip` behind a 16-slot event channel, so early events can be
     /// dropped outright when no host is draining yet.
     pub pvt_active: bool,
     /// Link speed the boot sequence settled on, in baud.
@@ -634,12 +634,12 @@ fn publish(data: &GnssData) {
 
 /// Mark the fix as no longer trustworthy, keeping the last known position.
 ///
-/// `GnssData` carries no timestamp, so a consumer cannot tell a live fix from
-/// one frozen minutes ago. Without this, a receiver that stops talking leaves
-/// `handle_get_gnss` returning a confident fix forever and CRSF still feeding
-/// the radio a position. Holding the coordinates matches what the GGA path has
-/// always done; zeroing the satellite count and quality is what says "do not
-/// trust this any more" to every consumer, including the radio.
+/// Not every consumer ages the fix by `sample_us` (RPC and CRSF don't), so those
+/// cannot tell a live fix from one frozen minutes ago. Without this, a receiver
+/// that stops talking leaves `handle_get_gnss` returning a confident fix forever
+/// and CRSF still feeding the radio a position. Holding the coordinates matches
+/// what the GGA path has always done; zeroing the satellite count and quality is
+/// what says "do not trust this any more" to every consumer, including the radio.
 fn mark_fix_lost(data: &mut GnssData) {
     data.fix_quality = 0;
     data.num_satellites = 0;

@@ -4,21 +4,22 @@ Open work only — finished work is in git history. Current behaviour is documen
 [`CLAUDE.md`](CLAUDE.md) (developer reference) and
 [`docs/OPERATIONS.md`](docs/OPERATIONS.md) (operator guide).
 
-When proposing new event codes, take a free range: `event.rs` uses 1–9, 10–18, 20–23,
-30–34, 40–49, 50–51, 60–63, 70–71, 80–82, 90–94, 100–103, 110–120, 130–132,
-140–141, 150–158 and 160–163; **170 and up is free**. Flash MapStorage keys 1–3 are taken (PID,
+When proposing new event codes, take one no constant in
+`crates/elle-hardware/src/event.rs` uses: that file is the source, and the compiler
+does not catch a duplicate. The highest today is 178, so **179 and up is free**. Below
+that, 19 is reserved by proposal 0009, and 32, 60 and 82 are retired. Flash MapStorage keys 1–3 are taken (PID,
 mag cal, level cal) and `MAP_KEY_SLOTS = 4`, so a new key means raising it.
 
 ## Pending verification
 
-Implemented, but not yet confirmed on hardware. **Nothing since the 200 Hz loop (#33)
-has run on the aircraft**, including the attitude fusion move and filter swap on
-`imu-replay`: [TEST_PLAN Part 0](TEST_PLAN.md#part-0-untested-changes-bench-session-before-the-next-flight)
-is the ordered bench session that covers them before the next flight.
+Implemented, but not yet confirmed on hardware (an item stays here until its own check has
+passed, even if a build containing it has flown). [TEST_PLAN Part 0](TEST_PLAN.md#part-0-untested-changes-bench-session-before-the-next-flight)
+is the ordered bench session that covers them before the next flight, and holds the
+eagle's no-Stabilized gate (proposal [0010](docs/changes/0010-mag-axis-alignment.md)).
 
 - [ ] **RC failsafe, TX off** (dart): expect event 14 within ~300 ms, disarm, orange rapid flash; then re-arm needs the gesture.
 - [ ] **Host-link failsafe**: kill the TUI / unplug the probe while armed in RPC mode → disarm within ~300 ms. `direct throttle` holds the link until Ctrl-C.
-- [ ] **Arming gesture** on both airframes: boot with stick low does not arm; up-then-down arms at zero thrust; kill and failsafe need a new gesture.
+- [ ] **Arming gesture** on both airframes: boot with stick low does not arm; up-then-down arms at zero thrust (CH6 in Manual); after a kill or failsafe with the stick at zero, a new gesture is needed ([Known hazards](docs/OPERATIONS.md#known-hazards)).
 - [ ] **GNSS: no satellites on either airframe — test before relying on GNSS.** The link
   works (115200, `cfg_mask` 0x3FF, NAV-PVT at 5 Hz) but the module reports 0 satellites
   and 0 in view. Dart: last fix in LOG_0045 (2026-09-26, 17 sats), none in any log since,
@@ -59,11 +60,16 @@ is the ordered bench session that covers them before the next flight.
 - Gyro bias measured (`IMU_STATUS.calibrated`) — refuse to arm on an unmeasured bias.
 - ESC arming complete: gate on an `ESCS_READY` flag set after the 2 s MotorStop burst.
 - A specific error code per failed check (RPC `ArmEndpoint` already returns `error_code`), for both gesture and RPC arming.
-- Not EDT voltage (reads high, 0 before the first frame) — handle that as a runtime failsafe.
+- Not EDT voltage (reads high, 0 before the first frame) — handle that as a runtime warning (2).
 
-**2. Low battery failsafe (~1 h)**
+**2. Low battery warning (~1 h)**
 - Voltage thresholds in `elle-config` (per cell or absolute), from EDT voltage in `ENGINE_CACHE`.
-- Warning (LED + event) at the first threshold, failsafe at the critical one.
+- Warn only (LED, event, CRSF flight-mode text), at a first and at a critical threshold.
+  **Never the failsafe, never a disarm or an engine cut in the air:** the failsafe stops
+  the engines and centres the surfaces, and a voltage sag in a full-throttle climb would
+  trigger it at low height.
+- Filter the voltage and hold the warning off for a few seconds; ignore 0 (no EDT frame
+  yet). EDT reads high, so set the thresholds from a bench comparison.
 
 **3. LED coverage (~30 min)**
 - Autotune active, ULog recording and low battery have no LED pattern yet.

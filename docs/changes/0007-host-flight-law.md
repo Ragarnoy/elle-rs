@@ -2,7 +2,7 @@
 
 | | |
 |-|-|
-| Status | Accepted |
+| Status | Implemented: merged to master; bench 1.2 and the `loop_stages` comparison due (Verification) |
 | Airframes | both (identical bit for bit by intent) |
 | Date | 2026-11-11 |
 | Version impact | patch ([rules](../VERSIONING.md#bump-rules)) |

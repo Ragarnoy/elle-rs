@@ -21,7 +21,8 @@ impl ArmingState {
     ///
     /// Never while failsafe is active: the caller may be replaying the last
     /// frame received before the link dropped. The failsafe also clears the
-    /// gesture, so after `signal_restored()` the pilot must repeat it.
+    /// gesture, but after `signal_restored()` a stick still up counts as high
+    /// again at once.
     pub fn update(&mut self, throttle_raw: u16) {
         if self.armed || self.failsafe_active {
             return;

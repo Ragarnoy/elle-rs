@@ -25,13 +25,19 @@ stateDiagram-v2
     A --> K: CH8 high (event 16)\nengines stop at once, double beep after spin-down
     H --> K: CH8 high
     D --> K: CH8 high
-    K --> D: CH8 low (event 17)\ngesture cleared
+    K --> D: CH8 low (event 17)\nif the kill disarmed it, or came from Disarmed
+    K --> H: CH8 low, if the kill came from throttle seen high
     H --> D: RC failsafe
 ```
 
 - Booting with the stick low does not arm: the "high" half must be seen first.
-- While killed, every tick disarms, centres the elevons, sends zero to the engines and
-  skips the controller.
+- "Seen high" is the stick's position, not a movement: a stick still up after a disarm,
+  a restored link or a kill release goes straight to it, and lowering the stick arms.
+- The thresholds shown are Manual's; Stabilized and AltitudeHold use looser ones. Both
+  are in [Known hazards](docs/OPERATIONS.md#known-hazards).
+- A kill disarms an armed aircraft. While killed, every tick centres the elevons, sends
+  zero to the engines and skips the controller; a gesture half done before the kill is
+  kept.
 - The gesture cannot progress while the failsafe is active.
 - Pure RPC mode has no gesture: `arm` / `disarm` / `stop` over RPC, and `arm` is refused
   while the commanded throttle is above zero (event 18).
@@ -105,6 +111,8 @@ stateDiagram-v2
 
 - The mode follows CH6 armed or not. In RPC mode it comes from `mode` commands and
   heading hold from `SetHeadingHold` (explicit target, event 132).
+- With `rpc-rc` the mode follows CH6 but CH5 is not read: heading hold still comes from
+  `SetHeadingHold`, and Manual only suspends it (it resumes in Stabilized).
 - Manual: PID off. Stabilized: sticks set attitude (pitch ±25° dart / ±15° eagle, ±45° roll). AltitudeHold:
   0°/0° setpoint, throttle manual.
 - Heading hold replaces the roll stick with a heading controller (bank ≤ 25°).
