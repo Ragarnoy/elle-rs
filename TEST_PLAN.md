@@ -19,6 +19,10 @@ arming, failsafe, LEDs and event codes work is in
 - Probe-rs debug probe connected (RPC tests only)
 - Keep the aircraft still for ~1 s after every power-up (gyro bias; LED goes solid green,
   or solid purple in RPC builds)
+- Then wait until the attitude on the radio or in the TUI reads level (pitch and roll
+  within ~2° of their usual value there) before arming or selecting Stabilized: it can be
+  tens of degrees off for the first 40–50 s, and the solid LED does not mean it has settled
+  ([OPERATIONS.md, Boot](docs/OPERATIONS.md#boot))
 - **Arming** is a gesture: throttle above ~30 %, then back to zero. Written "arm (gesture)"
   below. Kill, failsafe and every disarm require a new gesture.
 

@@ -51,6 +51,10 @@ change flight behaviour, so they go through proposals first: drafts
   moving them does not abort it. Way out: CH6 to Manual (at once) or CH7 off (0.5 s;
   flight builds only), or `autotune abort` over RPC.
 
+- **The attitude can be wrong for the first minute after power-up**, by up to ~45°, with
+  the LED already green. Wait for it to settle before arming or selecting Stabilized:
+  see [Boot](#boot).
+
 ## Firmware modes
 
 | Build | Pilot input | Arming |
@@ -66,7 +70,9 @@ DShot, arming locked): see [ESC configuration](#esc-configuration-bench).
 
 ### Throttle gesture (RC)
 
-The aircraft boots **disarmed** and never arms on its own. To arm:
+The aircraft boots **disarmed** and never arms on its own. Before the first arm after
+power-up, wait until the attitude has settled ([Boot](#boot)): nothing in the firmware
+checks it. To arm:
 
 1. Raise the throttle to at least ~30 % (`ARM_THROTTLE_HIGH_RAW` = 614 raw CRSF).
 2. Bring it back down to **zero thrust** — the bottom of the stick, where the throttle
@@ -202,9 +208,19 @@ Keep the aircraft **still for about a second after power-up**. Core 1 averages t
 gyro to measure its bias (`GYRO_BIAS_SAMPLES` = 1 s at 1 kHz), restarting whenever it
 sees movement, and gives up after 10 s.
 
-- Success: event 46, LED goes solid green (purple in RPC mode), TUI shows "Cal".
+- Success: event 46, LED goes solid green (purple in RPC mode), TUI shows "Cal". This
+  means the gyro bias is measured, **not** that the attitude has settled (below).
 - Failure (never still, or bias implausibly large): event 47, the IMU runs with zero
   bias and the LED keeps pulsing. Power-cycle and try again rather than fly it.
+
+**Then wait for the attitude.** The filter starts level and facing north, and swings pitch
+and roll while it turns to the real heading. Eagle logs show 17–45° of pitch error on a
+still aircraft, gone after 40–50 s (sometimes almost none); the dart runs the same filter.
+Before every flight, leave the aircraft still until the attitude on the radio (CRSF) reads
+level, pitch and roll within ~2° of their usual value there, and only then arm or select
+Stabilized. Watch the reading, not a clock: how long it takes depends on the heading.
+Armed in Stabilized before that, the controller flies the wrong attitude. Proposal
+[0009](changes/0009-attitude-boot-seed.md) is the fix, not merged into the flight code yet.
 
 The LED slow-blinks blue while the IMU initialises.
 
