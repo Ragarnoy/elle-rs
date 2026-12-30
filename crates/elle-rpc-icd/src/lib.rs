@@ -549,6 +549,9 @@ pub struct EscRawReadReq {
 pub const ESC_MODE_REFUSED_ARMED: u8 = 1;
 /// `AckResp::error_code` when the control loop's command queue is full: try again.
 pub const ESC_MODE_BUSY: u8 = 2;
+/// `AckResp::error_code` for `EraseULog` on a board with no legacy ULog region
+/// in flash (rev B): there is nothing to erase.
+pub const ULOG_ERR_NO_REGION: u8 = 2;
 
 // ============================================================================
 // Endpoint Definitions

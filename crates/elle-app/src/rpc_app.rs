@@ -365,6 +365,10 @@ fn handle_read_ulog_chunk(ctx: &mut RpcContext, _hdr: VarHeader, _req: ()) -> UL
 }
 
 fn handle_erase_ulog(ctx: &mut RpcContext, _hdr: VarHeader, _req: ()) -> AckResp {
+    if elle_hardware::flash::ULOG_FLASH_SIZE == 0 {
+        // Rev B keeps no recordings in flash.
+        return AckResp::error(ULOG_ERR_NO_REGION);
+    }
     info!("RPC: ULog erase requested");
     send_cmd(ctx, RpcCommand::EraseULog)
 }

@@ -1,10 +1,14 @@
 #![no_std]
 
+pub mod flash_map;
 pub mod lut;
 pub mod profile;
 
 // Re-export LUT functions for easy access
 pub use lut::*;
+
+/// Flash layout of the board this build is for.
+pub const FLASH_MAP: flash_map::FlashMap = flash_map::REV_A;
 
 // Platform identification (used for ULog ver_hw, etc.)
 #[cfg(not(feature = "platform-dart"))]

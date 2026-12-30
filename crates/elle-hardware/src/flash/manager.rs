@@ -20,7 +20,7 @@ use sequential_storage::map::{MapConfig, MapStorage};
 use sequential_storage::queue::{QueueConfig, QueueStorage};
 
 use super::constants::{
-    ERASE_SIZE, PROFILE_FLASH_END, PROFILE_FLASH_START, ULOG_FLASH_SIZE, ULOG_FLASH_START,
+    ERASE_SIZE, LEGACY_ULOG, PROFILE_FLASH_END, PROFILE_FLASH_START, ULOG_FLASH_SIZE,
 };
 
 /// Mask SIO_IRQ_FIFO on Core0 before flash operations.
@@ -81,9 +81,9 @@ const ULOG_COUNT_IDLE: Duration = Duration::from_secs(5);
 
 type FlashDevice<'a> = Flash<'a, Async, { elle_config::profile::FLASH_SIZE }>;
 
-/// Number of erase pages in the PID/mag-cal profile map region (64KB / 4KB = 16)
+/// Number of erase pages in the settings region (64 KB / 4 KB = 16)
 const PROFILE_PAGE_COUNT: usize = ((PROFILE_FLASH_END - PROFILE_FLASH_START) as usize) / ERASE_SIZE;
-/// Number of erase pages in the ULog queue region (~14MB / 4KB = 3584)
+/// Number of erase pages in the legacy ULog region (3,568 on rev A, 0 without one)
 const ULOG_PAGE_COUNT: usize = ULOG_FLASH_SIZE / ERASE_SIZE;
 /// Key slots in the map cache — one per `ProfileEntry` (keys 1–3), plus one spare
 const MAP_KEY_SLOTS: usize = 4;
@@ -97,7 +97,7 @@ type MapCache = Cache<
     u8,
 >;
 /// Persistent cache for the ULog queue region: `CalculatedPageStates` has fixed memory
-/// use (array caches would cost ~KBs at 3584 pages), page/key pointers stay uncached.
+/// use (array caches would cost ~KBs at 3,568 pages), page/key pointers stay uncached.
 type QueueCache = Cache<CalculatedPageStates, Uncached, Uncached>;
 
 fn fresh_map_cache() -> MapCache {
@@ -255,9 +255,12 @@ impl<'a> SequentialFlashManager<'a> {
 
     /// Peek at the oldest ULog entry without removing it
     async fn peek_ulog_internal(&mut self) -> FlashResponse {
+        let Some((start, end)) = LEGACY_ULOG else {
+            return FlashResponse::ULogEmpty;
+        };
         let flash = self.take_flash();
         let cache = self.queue_cache.take().expect("queue cache already taken");
-        let config = QueueConfig::new(ULOG_FLASH_START..super::constants::ULOG_FLASH_END_EXCL);
+        let config = QueueConfig::new(start..end);
         let mut queue = QueueStorage::new(flash, config, cache);
 
         mask_sio_fifo();
@@ -292,9 +295,12 @@ impl<'a> SequentialFlashManager<'a> {
 
     /// Count what the legacy ULog queue holds, for `ulog info`.
     async fn count_ulog_internal(&mut self) {
+        let Some((start, end)) = LEGACY_ULOG else {
+            return;
+        };
         let flash = self.take_flash();
         let cache = self.queue_cache.take().expect("queue cache already taken");
-        let config = QueueConfig::new(ULOG_FLASH_START..super::constants::ULOG_FLASH_END_EXCL);
+        let config = QueueConfig::new(start..end);
         let mut queue = QueueStorage::new(flash, config, cache);
 
         let mut items: u32 = 0;
@@ -337,9 +343,12 @@ impl<'a> SequentialFlashManager<'a> {
 
     /// Pop the oldest ULog entry from the queue
     async fn pop_ulog_internal(&mut self) -> FlashResponse {
+        let Some((start, end)) = LEGACY_ULOG else {
+            return FlashResponse::ULogEmpty;
+        };
         let flash = self.take_flash();
         let cache = self.queue_cache.take().expect("queue cache already taken");
-        let config = QueueConfig::new(ULOG_FLASH_START..super::constants::ULOG_FLASH_END_EXCL);
+        let config = QueueConfig::new(start..end);
         let mut queue = QueueStorage::new(flash, config, cache);
 
         mask_sio_fifo();
@@ -559,12 +568,13 @@ impl<'a> SequentialFlashManager<'a> {
 
     /// Erase the entire ULog flash region
     async fn erase_ulog_internal(&mut self) -> FlashResponse {
+        let Some((mut addr, end)) = LEGACY_ULOG else {
+            return FlashResponse::ULogEraseFailed;
+        };
         // Direct erase bypasses sequential-storage, so the persistent cache
         // is stale afterwards (even on partial/failed erase) — reset it.
         self.queue_cache = Some(fresh_queue_cache());
         let flash = self.flash.as_mut().expect("flash not available");
-        let mut addr = ULOG_FLASH_START;
-        let end = super::constants::ULOG_FLASH_END_EXCL;
         const ERASE_CHUNK: u32 = 64 * 1024; // 64KB per iteration
         const _: () = core::assert!((ERASE_CHUNK as usize).is_multiple_of(ERASE_SIZE));
 

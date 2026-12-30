@@ -682,8 +682,15 @@ async fn cmd_ulog_extract_bg(client: &HostClient<WireError>, filename: &str) -> 
 
 async fn cmd_ulog_erase(client: &HostClient<WireError>) -> CommandResult {
     const ERASE_TIMEOUT: Duration = Duration::from_secs(30);
+    let result = timeout(ERASE_TIMEOUT, client.send_resp::<EraseULogEndpoint>(&())).await;
+    if let Ok(Ok(ack)) = &result
+        && !ack.success
+        && ack.error_code == ULOG_ERR_NO_REGION
+    {
+        return CommandResult::Err("this board keeps no recordings in flash".into());
+    }
     handle_ack(
-        timeout(ERASE_TIMEOUT, client.send_resp::<EraseULogEndpoint>(&())).await,
+        result,
         "ULog erase",
         "ULog flash erase requested (refused while armed)".into(),
     )

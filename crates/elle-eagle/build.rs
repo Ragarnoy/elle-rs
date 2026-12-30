@@ -9,25 +9,38 @@
 //! new memory settings.
 
 use std::env;
-use std::fs::File;
-use std::io::Write;
+use std::fs;
 use std::path::PathBuf;
 
+/// Flash layout of each board revision, shared with the firmware.
+#[allow(dead_code)]
+mod flash_map {
+    include!("../elle-config/src/flash_map.rs");
+}
+
+/// The `FLASH` length in the checked-in `memory.x`: rev A's.
+const FLASH_LENGTH: &str = "LENGTH = 2048K";
+
 fn main() {
-    // Put `memory.x` in our output directory and ensure it's
-    // on the linker search path.
+    let map = flash_map::REV_A;
+
+    // Put `memory.x` in our output directory and ensure it's on the linker search
+    // path, with the program region ending where the board's settings begin.
+    let memory = include_str!("memory.x");
+    assert_eq!(
+        memory.matches(FLASH_LENGTH).count(),
+        1,
+        "memory.x must hold `{FLASH_LENGTH}` exactly once"
+    );
+    let memory = memory.replace(FLASH_LENGTH, &format!("LENGTH = {}K", map.code_end / 1024));
     let out = &PathBuf::from(env::var_os("OUT_DIR").unwrap());
-    File::create(out.join("memory.x"))
-        .unwrap()
-        .write_all(include_bytes!("memory.x"))
-        .unwrap();
+    fs::write(out.join("memory.x"), memory).unwrap();
     println!("cargo:rustc-link-search={}", out.display());
 
     // By default, Cargo will re-run a build script whenever
-    // any file in the project changes. By specifying `memory.x`
-    // here, we ensure the build script is only re-run when
-    // `memory.x` is changed.
+    // any file in the project changes. Here only these decide the output.
     println!("cargo:rerun-if-changed=memory.x");
+    println!("cargo:rerun-if-changed=../elle-config/src/flash_map.rs");
 
     println!("cargo:rustc-link-arg-bins=--nmagic");
     println!("cargo:rustc-link-arg-bins=-Tlink.x");

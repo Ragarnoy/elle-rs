@@ -1,4 +1,5 @@
-pub const FLASH_SIZE: usize = 16 * 1024 * 1024; // 16MB total flash (128 Mbit)
+/// Size of the flash chip (`flash_map`).
+pub const FLASH_SIZE: usize = crate::FLASH_MAP.size as usize;
 
 /// Maximum ULog chunk size for flash reads/extraction
 pub const ULOG_CHUNK_SIZE: usize = 4096;

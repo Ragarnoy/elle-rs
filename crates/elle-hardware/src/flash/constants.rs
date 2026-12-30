@@ -7,38 +7,24 @@
 /// This is the size of a flash sector that must be erased at once.
 pub(crate) const ERASE_SIZE: usize = 4096;
 
-/// Flash memory layout (16MB total = 0x000000 - 0xFFFFFF):
-///     - 0x000000 - 0x1FFFFF: Program code (2MB)
-///     - 0x200000 - 0x20FFFF: Reserved (64KB)
-///     - 0x210000 - 0xFFFFFF: ULog storage (14,680,064 bytes ≈ 14MB)
-///     - ULog capacity: ~14MB ÷ 6KB/s = ~2,446 seconds ≈ 40 minutes of flight logging
-///
-/// PID profile flash region start (64KB for map storage)
-pub(crate) const PROFILE_FLASH_START: u32 = 0x200000;
+// The layout itself is `elle_config::flash_map`, shared with the linker script
+// and checked there (order, sector boundaries, chip size).
+use elle_config::FLASH_MAP;
 
-/// PID profile flash region end
-pub(crate) const PROFILE_FLASH_END: u32 = 0x210000;
+/// Settings region (map storage)
+pub(crate) const PROFILE_FLASH_START: u32 = FLASH_MAP.profile.0;
 
-/// ULog flash region start
-pub(crate) const ULOG_FLASH_START: u32 = 0x210000;
+/// Settings region end (exclusive)
+pub(crate) const PROFILE_FLASH_END: u32 = FLASH_MAP.profile.1;
 
-/// ULog flash region end (end of flash, inclusive)
-pub(crate) const ULOG_FLASH_END: u32 = 0xFFFFFF;
+/// Legacy ULog region, end exclusive. `None` on a board with no room for one:
+/// the queue code must then return before it touches the flash.
+pub(crate) const LEGACY_ULOG: Option<(u32, u32)> = FLASH_MAP.legacy_ulog;
 
-/// ULog flash region end (exclusive, for range-based APIs like sequential-storage)
-pub(crate) const ULOG_FLASH_END_EXCL: u32 = 0x1000000;
+/// Legacy ULog region size: 14,614,528 bytes on rev A, 0 without a region.
+pub const ULOG_FLASH_SIZE: usize = match LEGACY_ULOG {
+    Some((start, end)) => (end - start) as usize,
+    None => 0,
+};
 
-/// ULog flash region size (~14MB)
-pub const ULOG_FLASH_SIZE: usize = (ULOG_FLASH_END - ULOG_FLASH_START + 1) as usize;
-
-// Layout invariants. sequential-storage and the erase path need every region
-// boundary on an erase-sector edge; the two regions must not overlap and must
-// fit in the part.
-const _: () = assert!(ULOG_FLASH_END_EXCL == ULOG_FLASH_END + 1);
-const _: () = assert!(PROFILE_FLASH_START < PROFILE_FLASH_END);
-const _: () = assert!(PROFILE_FLASH_END <= ULOG_FLASH_START);
-const _: () = assert!(ULOG_FLASH_END_EXCL as usize <= elle_config::profile::FLASH_SIZE);
-const _: () = assert!((PROFILE_FLASH_START as usize).is_multiple_of(ERASE_SIZE));
-const _: () = assert!((PROFILE_FLASH_END as usize).is_multiple_of(ERASE_SIZE));
-const _: () = assert!((ULOG_FLASH_START as usize).is_multiple_of(ERASE_SIZE));
-const _: () = assert!((ULOG_FLASH_END_EXCL as usize).is_multiple_of(ERASE_SIZE));
+const _: () = assert!(ERASE_SIZE == elle_config::flash_map::FLASH_SECTOR as usize);
