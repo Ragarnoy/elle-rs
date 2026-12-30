@@ -12,10 +12,10 @@ mag cal, level cal) and `MAP_KEY_SLOTS = 4`, so a new key means raising it.
 
 ## Pending verification
 
-Implemented, but not yet confirmed on hardware. **Nothing since the 200 Hz loop (#33)
-has run on the aircraft**, including the attitude fusion move and filter swap on
-`imu-replay`: [TEST_PLAN Part 0](TEST_PLAN.md#part-0-untested-changes-bench-session-before-the-next-flight)
-is the ordered bench session that covers them before the next flight.
+Implemented, but not yet confirmed on hardware (an item stays here until its own check has
+passed, even if a build containing it has flown). [TEST_PLAN Part 0](TEST_PLAN.md#part-0-untested-changes-bench-session-before-the-next-flight)
+is the ordered bench session that covers them before the next flight, and holds the
+eagle's no-Stabilized gate (proposal [0010](docs/changes/0010-mag-axis-alignment.md)).
 
 - [ ] **RC failsafe, TX off** (dart): expect event 14 within ~300 ms, disarm, orange rapid flash; then re-arm needs the gesture.
 - [ ] **Host-link failsafe**: kill the TUI / unplug the probe while armed in RPC mode → disarm within ~300 ms. `direct throttle` holds the link until Ctrl-C.

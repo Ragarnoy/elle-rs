@@ -100,15 +100,24 @@ their rows are assisted through the defmt log (`log`, `wait_log`) or checked fro
 
 ## Part 0: Untested Changes (bench session before the next flight)
 
-**Nothing merged since the 200 Hz loop (#33) has run on the aircraft.** That covers the
-200 Hz control loop and the 100 Hz logging it now uses (#33), navigation observation and
+**The rows below have not been run in full since the 200 Hz loop (#33).** The aircraft has
+run since: field session 2026-10-03 (v0.3.0, which has everything listed next) and eagle bench
+sessions in November (results in proposals 0002, 0007, 0008 and 0010). What this session covers:
+the 200 Hz control loop and the 100 Hz logging it now uses (#33), navigation observation and
 the reworked GNSS data (#34), and the `imu-replay` branch, which moved the attitude
 fusion into `elle-control`, swapped the filter library (`ahrs` → uf-ahrs) and added turn
 compensation (off). That changes the code Stabilized flies on. Host tests show the
 fusion is unchanged (bit-identical after the move, within 3e-5° after the swap, and
 compensation off is the plain filter bit for bit), but only the aircraft can confirm it.
-Turning compensation on is Part 7, after this session. The `elle mcp` server has
-not touched the hardware either: Part 8, before using it for anything else.
+Turning compensation on is Part 7, after this session. The `elle mcp` server is checked
+in Part 8, before using it for anything else.
+
+**No Stabilized (or AltitudeHold) flight on the eagle until proposal
+[0010](docs/changes/0010-mag-axis-alignment.md)'s gate passes.** Its mag axis change
+(`MAG_AXES_YAW_DEG` 90) is active in every eagle build from master. In order: 0.1.5 c
+(missed its criteria on 2026-11-14, to redo), Part 1.3 and 0.1 on the bench, then a flight
+in Manual with `imu-raw-log` (or the 7.2 vehicle test), replayed with `--compare` and
+`--mag-axes -90`.
 
 Run this session in order on the **eagle**, props off, then 0.1–0.4 on the dart. Stop at
 the first failure. **No flight until 0.1–0.4 pass.** Copy the logs into `logs/` and
@@ -162,7 +171,7 @@ PY=logs/.venv/bin/python; LOG=.claude/skills/flight-logs/elle_log.py
 Only after 0.1–0.4 pass. If 0.4 passed, fly the `imu-raw-log` build (it flies the same
 code, only logs more); otherwise the normal build. Turn compensation stays off: this
 flight is the data for Part 7. Manual take-off, then Stabilized with
-Manual ready. Collect, in this order, stopping at anything unusual:
+Manual ready (eagle: all in Manual until 0010's gate above has passed). Collect, in this order, stopping at anything unusual:
 
 1. Straight legs both ways, 20 s each.
 2. Steady turns at ~15°, ~30°, ~45°, each direction, 20 s each.
@@ -705,7 +714,8 @@ differently; the build records more and logs `attitude_data` at 50 Hz.
 
 ### 6.11 ESC Configuration from the TUI (RPC build, props off; proposal 0002)
 
-Not run on hardware yet. Run the esc-config-rs relay's bench regression on the same
+Run on the eagle on 2026-11-11 (proposal 0002, Open questions: rows 2 and 8, except row 2's
+logic-analyser timing); the other rows and the dart are due. Run the esc-config-rs relay's bench regression on the same
 ESC first, and keep a relay backup of each ESC for rows 2–3. Procedure:
 [OPERATIONS.md](docs/OPERATIONS.md#esc-configuration-bench).
 

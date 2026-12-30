@@ -48,13 +48,13 @@ doesn't apply gets "None", not padding.
 | # | Title | Status |
 |---|-------|--------|
 | [0001](0001-eagle-yaw-damper.md) | Yaw damper on the eagle | Accepted: code inert (gain 0); enabling waits for an eagle flight log (gate 1) |
-| [0002](0002-esc-config-over-rpc.md) | AM32 ESC configuration from the TUI and MCP | Accepted: implemented (firmware, TUI, direct, MCP), not run on hardware; esc-config-rs bench regression and TEST_PLAN 6.11 due |
+| [0002](0002-esc-config-over-rpc.md) | AM32 ESC configuration from the TUI and MCP | Implemented (firmware, TUI, direct, MCP): run on the eagle 2026-11-11, both open questions answered; the rest of TEST_PLAN 6.11, the dart and the esc-config-rs bench regression due |
 | [0003](0003-board-orientation.md) | Per-airframe board orientation | Implemented: eagle 0.1.2 passed; Part 1.3 on the eagle due |
 | [0004](0004-throttle-gain-schedule.md) | Throttle-scheduled attitude gains | Draft: waits on the dart's roll Kp 0.18 flight (gate 1) |
 | [0005](0005-dual-imu-cross-check.md) | Dual-IMU cross-check | Draft: hardware (Rev B second ICM-45686) ahead of this firmware proposal |
-| [0007](0007-host-flight-law.md) | Host-buildable flight law | Accepted: implemented on `flight-law`; bench 1.1 (as round-A B4), 1.3, 1.4 passed 2026-11-14 on `round-a`; 1.2 and the `loop_stages` compare due |
+| [0007](0007-host-flight-law.md) | Host-buildable flight law | Implemented: merged to master; bench 1.1 (as round-A B4), 1.3, 1.4 passed 2026-11-14 on `round-a`; 1.2 and the `loop_stages` compare due |
 | [0009](0009-attitude-boot-seed.md) | Seed the attitude at boot; refuse arming until settled | Draft: replay passed (19° → 0.7° on LOG_0119); reboot-in-air behaviour to decide |
-| [0010](0010-mag-axis-alignment.md) | Magnetometer axis alignment | Draft, implemented on `mag-axes`: bench 0.1.5 a passed, tilted dip confirms the alignment; b (settled headings) and c (tilted rests, missed its criteria) to redo; dart after its magnet is removed |
+| [0010](0010-mag-axis-alignment.md) | Magnetometer axis alignment | Draft, but **merged and active in every eagle build from master**: bench 0.1.5 a passed, tilted dip confirms the alignment; b (settled headings) and c (tilted rests, missed its criteria) to redo, and no Stabilized flight on the eagle until its gate passes (TEST_PLAN Part 0); dart after its magnet is removed |
 
 ## Archived
 

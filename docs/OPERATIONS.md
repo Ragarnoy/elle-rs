@@ -12,9 +12,9 @@ named. If this page and the code disagree, the code is right — fix the page.
 
 ## Known hazards
 
-What the firmware does today that a pilot would not expect. Found by reading the code
-and running it on the host; none of it has been tested on the aircraft yet. The fixes
-change flight behaviour, so they go through proposals first: drafts
+What the firmware does today that a pilot would not expect. All but the last two were
+found by reading the code and running it on the host, and are not tested on the aircraft
+yet. The fixes change flight behaviour, so they go through proposals first: drafts
 [0011](changes/0011-arming-gesture.md) (arming) and [0012](changes/0012-imu-loss.md)
 (IMU loss).
 
@@ -50,10 +50,13 @@ change flight behaviour, so they go through proposals first: drafts
 - **Autotune disconnects the pitch and roll sticks** for the whole run, up to 60 s, and
   moving them does not abort it. Way out: CH6 to Manual (at once) or CH7 off (0.5 s;
   flight builds only), or `autotune abort` over RPC.
-
 - **The attitude can be wrong for the first minute after power-up**, by up to ~45°, with
   the LED already green. Wait for it to settle before arming or selecting Stabilized:
   see [Boot](#boot).
+- **Eagle: no Stabilized or AltitudeHold flight yet on a build from master.** The
+  magnetometer axes were turned by 90° (proposal
+  [0010](changes/0010-mag-axis-alignment.md)), which can change pitch and roll in turns,
+  and the gate for it has not passed: TEST_PLAN [Part 0](../TEST_PLAN.md).
 
 ## Firmware modes
 
@@ -344,7 +347,7 @@ Going back to Stabilized after an abort does not resume the test; start a new ru
 
 RPC builds only, **props off**. Reads and changes the AM32 ESCs' settings through
 the FC, with the ESC leads left plugged in ([proposal 0002](changes/0002-esc-config-over-rpc.md)).
-Nothing here has run on hardware yet (TEST_PLAN 6.11).
+It has run on the eagle; the dart and part of the checks (TEST_PLAN 6.11) are still to do.
 
 1. **Enter.** Disarmed, throttle 0: TUI `esc enter`, `elle direct esc enter`, or
    `elle mcp` `esc_mode enter`. Event 170, the ULog file closes and the FC reboots

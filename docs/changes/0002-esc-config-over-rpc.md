@@ -2,7 +2,7 @@
 
 | | |
 |-|-|
-| Status | Accepted |
+| Status | Implemented: run on the eagle 2026-11-11 (Open questions); the rest of TEST_PLAN 6.11 and the dart due |
 | Airframes | both (eagle: two ESCs; dart: one) |
 | Date | 2026-10-02, rewritten 2026-11-11 |
 | Version impact | patch ([rules](../VERSIONING.md#bump-rules), 0.x): additive only (new endpoints, new event codes, a new RPC-build mode); no existing type or code changes; flight builds unchanged |
@@ -360,10 +360,9 @@ calibration save in flight when the switch reboots is cut as by any reset, which
 ## Prerequisites (esc-config-rs)
 
 - The bench regression and entry checklist in `esc-config-rs/docs/REVAMP.md`
-  (Phase 1 bench, Phase 3 regression) pass on a real ESC. Nothing has run on
-  hardware yet. **This gates Verified** (with TEST_PLAN 6.11). Its entry check gains
-  the signal-timeout case: ESC app running, line driven high with no DShot →
-  bootloader within ~2 s.
+  (Phase 1 bench, Phase 3 regression) pass on a real ESC. **This gates Verified**
+  (with TEST_PLAN 6.11). Its entry check gains the signal-timeout case: ESC app
+  running, line driven high with no DShot → bootloader within ~2 s.
 - Done: the host policy is pure functions in `esc_protocol::policy`, on
   esc-config-rs branch `elle-integration` (`1dcff3f`), which Elle pins by rev. That
   branch must not be rebased or deleted until it is merged or tagged; then Elle pins
