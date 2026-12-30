@@ -632,12 +632,16 @@ fn draw_telemetry(f: &mut Frame, area: Rect, state: &AppState) {
             String::new()
         };
 
-        const POLE_PAIRS: u32 = 7; // 14-pole motor
+        // Mechanical RPM needs the airframe's motor: without it, plain eRPM.
+        let (pole_pairs, unit) = match state.pole_pairs {
+            Some(p) => (p, "RPM"),
+            None => (1, "eRPM"),
+        };
         let (engine_line, edt_line) = if let Some(e) = state.engine {
             let rpm_span = |u: &EngineUnit| {
                 if u.valid {
                     Span::styled(
-                        format!("{} RPM", u.erpm / POLE_PAIRS),
+                        format!("{} {unit}", u.erpm / pole_pairs),
                         Style::default().fg(Color::White),
                     )
                 } else {
@@ -645,12 +649,12 @@ fn draw_telemetry(f: &mut Frame, area: Rect, state: &AppState) {
                 }
             };
             let l_target = if e.left.target_erpm > 0 {
-                format!("\u{2192}{}", e.left.target_erpm / POLE_PAIRS)
+                format!("\u{2192}{}", e.left.target_erpm / pole_pairs)
             } else {
                 String::new()
             };
             let r_target = if e.right.target_erpm > 0 {
-                format!("\u{2192}{}", e.right.target_erpm / POLE_PAIRS)
+                format!("\u{2192}{}", e.right.target_erpm / pole_pairs)
             } else {
                 String::new()
             };
@@ -1023,5 +1027,61 @@ mod tests {
             !last.contains('\u{2502}'),
             "command list should be dropped at this width: {last}"
         );
+    }
+
+    /// The telemetry panel's text, one row per line.
+    fn telemetry_text(state: &AppState) -> String {
+        let mut term = Terminal::new(TestBackend::new(120, 45)).unwrap();
+        term.draw(|f| draw_telemetry(f, f.area(), state)).unwrap();
+        let buf = term.backend().buffer().clone();
+        buf.content()
+            .chunks(120)
+            .map(|row| row.iter().map(|c| c.symbol()).collect::<String>() + "\n")
+            .collect()
+    }
+
+    fn controller_output() -> elle_rpc_icd::ControllerOutputResp {
+        elle_rpc_icd::ControllerOutputResp {
+            pitch_correction_cp: 0,
+            roll_correction_cp: 0,
+            pitch_setpoint_cdeg: 0,
+            roll_setpoint_cdeg: 0,
+            elevon_left_us: 1499,
+            elevon_right_us: 1499,
+            engine_left_dshot: 0,
+            engine_right_dshot: 0,
+            heading_hold_active: false,
+            heading_target_cdeg: 0,
+            heading_error_cdeg: 0,
+        }
+    }
+
+    #[test]
+    fn engine_rpm_uses_the_airframes_pole_pairs() {
+        let unit = EngineUnit {
+            erpm: 142_100,
+            throttle: 1498,
+            valid: true,
+            target_erpm: 142_100,
+            temperature: 40,
+            voltage_mv: 0,
+            current_ma: 0,
+        };
+        let mut state = AppState::new();
+        state.engine = Some(elle_rpc_icd::EngineResp {
+            left: unit,
+            right: unit,
+        });
+        state.controller_output = Some(controller_output());
+        for (platform, shown) in [
+            // This build's own platform name: the eagle's 6-pole motors.
+            (elle_config::PLATFORM_NAME, "47366 RPM\u{2192}47366"),
+            ("RP2350-Elle-Dart", "20300 RPM\u{2192}20300"),
+            ("something else", "142100 eRPM\u{2192}142100"),
+        ] {
+            state.pole_pairs = crate::tui::state::pole_pairs(platform.as_bytes());
+            let text = telemetry_text(&state);
+            assert!(text.contains(shown), "{platform}: {text}");
+        }
     }
 }

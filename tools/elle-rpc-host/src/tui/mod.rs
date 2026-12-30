@@ -76,6 +76,15 @@ pub async fn run() -> Result<()> {
     {
         state.status = Some(s);
     }
+    // Older firmware never answers: don't wait long.
+    if let Ok(Ok(b)) = tokio::time::timeout(
+        Duration::from_millis(500),
+        client_ref.send_resp::<GetBuildInfoEndpoint>(&()),
+    )
+    .await
+    {
+        state.pole_pairs = state::pole_pairs(&b.platform);
+    }
     // Firmware without ESC configuration never answers: don't wait long.
     if let Ok(Ok(m)) = tokio::time::timeout(Duration::from_millis(500), esc::mode(&client)).await {
         state.esc_mode = Some(m);
