@@ -228,6 +228,9 @@ pub const EVT_IMU2_MISSING: u16 = 183;
 /// rate from before stands in for up to 50 ms, then the attitude stops (event 42).
 /// At most one a second.
 pub const EVT_IMU_SAMPLES_INVALID: u16 = 184;
+/// The barometer had reset itself or stopped converting, and is started again
+/// (rev B). Five times a boot; after that it stays off (event 44).
+pub const EVT_BARO_RESTARTED: u16 = 185;
 
 // ---------------------------------------------------------------------------
 // Macro

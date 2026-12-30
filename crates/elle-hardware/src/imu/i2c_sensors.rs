@@ -1,5 +1,5 @@
-//! Magnetometer (MMC5616WA) and barometer (BMP390) on I2C0, as their own task
-//! on Core 1.
+//! Magnetometer (MMC5616WA) and barometer (BMP390; BMP581 on rev B) on I2C0, as
+//! their own task on Core 1.
 //!
 //! These used to be blocking reads inside the 1 kHz IMU wake-up: ~250 µs each
 //! at 400 kHz, a quarter of the IMU's 1 ms slot, during which it could not read
@@ -65,6 +65,18 @@ const _: () = core::assert!(BARO_PERIOD_US > 0 && MAG_PERIOD_US >= BARO_PERIOD_U
 type Bus = Mutex<NoopRawMutex, I2c<'static, Async>>;
 type Dev = I2cDevice<'static, NoopRawMutex, I2c<'static, Async>>;
 
+#[cfg(not(feature = "board-rev-b"))]
+type Baro = bmp390::Bmp390<Dev>;
+#[cfg(feature = "board-rev-b")]
+type Baro = bmp581::Bmp581<Dev>;
+
+/// Times the barometer is started again after a boot (rev B); then it stays off.
+#[cfg(feature = "board-rev-b")]
+const BARO_MAX_RESTARTS: u32 = 5;
+// Every read finds a new conversion, even with the chip's clock 10 % slow.
+#[cfg(feature = "board-rev-b")]
+const _: () = core::assert!(bmp581::RATE_HZ as u64 * 9 / 10 * BARO_PERIOD_US >= 2_000_000);
+
 static BUS: StaticCell<Bus> = StaticCell::new();
 
 /// Run the I2C sensors forever. Call from a Core 1 task.
@@ -84,6 +96,8 @@ pub async fn run(i2c: I2c<'static, Async>) -> ! {
     let mut prev_baro: Option<(f32, Instant)> = None;
     let mut vario_filtered = 0.0f32;
     let mut since_mag_us = MAG_PERIOD_US; // read the mag on the first pass
+    #[cfg(feature = "board-rev-b")]
+    let mut baro_restarts = 0;
 
     let mut ticker = Ticker::every(Duration::from_micros(BARO_PERIOD_US));
     loop {
@@ -190,49 +204,90 @@ pub async fn run(i2c: I2c<'static, Async>) -> ! {
             }
         }
 
+        #[cfg(feature = "board-rev-b")]
+        let mut baro_stopped = false;
         if failed.is_none()
             && let Some(b) = baro.as_mut()
         {
             let started = Instant::now();
+            #[cfg(not(feature = "board-rev-b"))]
             let read = with_timeout(I2C_OP_TIMEOUT, b.measure()).await;
+            #[cfg(feature = "board-rev-b")]
+            let read = with_timeout(I2C_OP_TIMEOUT, b.read()).await;
             crate::timing::CORE1_LOAD.record_baro(started.elapsed().as_micros() as u32);
             match read {
+                #[cfg(feature = "board-rev-b")]
+                Ok(Ok(None)) => {}
+                #[cfg(feature = "board-rev-b")]
+                Ok(Err(e @ (bmp581::Error::ChipReset | bmp581::Error::NoData))) => {
+                    warn!("BMP581: {}", Debug2Format(&e));
+                    baro_stopped = true;
+                }
+                #[cfg(not(feature = "board-rev-b"))]
                 Ok(Ok(m)) => {
                     use uom::si::length::meter;
                     use uom::si::pressure::hectopascal;
                     use uom::si::thermodynamic_temperature::degree_celsius;
-                    let alt = m.altitude.get::<meter>();
-                    let now = Instant::now();
-                    // Vario from altitude differentiation + EMA (alpha 0.3, ~150 ms at 20 Hz)
-                    let raw_vario = match prev_baro {
-                        Some((prev_alt, prev_time)) => {
-                            let dt_s = (now - prev_time).as_micros() as f32 / 1_000_000.0;
-                            if dt_s > 0.001 {
-                                (alt - prev_alt) / dt_s
-                            } else {
-                                0.0
-                            }
-                        }
-                        None => 0.0,
-                    };
-                    vario_filtered = vario_filtered * 0.7 + raw_vario * 0.3;
-                    prev_baro = Some((alt, now));
-                    BARO.publish(BaroReading {
-                        pressure_hpa: m.pressure.get::<hectopascal>(),
-                        temperature_c: m.temperature.get::<degree_celsius>(),
-                        altitude_m: alt,
-                        vario_ms: vario_filtered,
-                        sample_us: now.as_micros(),
-                    });
+                    publish_baro(
+                        m.pressure.get::<hectopascal>(),
+                        m.temperature.get::<degree_celsius>(),
+                        m.altitude.get::<meter>(),
+                        &mut prev_baro,
+                        &mut vario_filtered,
+                    );
                 }
+                #[cfg(feature = "board-rev-b")]
+                Ok(Ok(Some(s))) => publish_baro(
+                    s.pressure_pa / 100.0,
+                    s.temperature_c,
+                    s.altitude_m(),
+                    &mut prev_baro,
+                    &mut vario_filtered,
+                ),
+                #[cfg(not(feature = "board-rev-b"))]
                 Ok(Err(e)) => {
                     warn!("BMP390: measure error: {}", Debug2Format(&e));
                     failed = Some("BMP390");
                 }
+                #[cfg(not(feature = "board-rev-b"))]
                 Err(_) => {
                     warn!("BMP390: measure timed out");
                     failed = Some("BMP390");
                 }
+                #[cfg(feature = "board-rev-b")]
+                Ok(Err(e)) => {
+                    warn!("BMP581: read error: {}", Debug2Format(&e));
+                    failed = Some("BMP581");
+                }
+                #[cfg(feature = "board-rev-b")]
+                Err(_) => {
+                    warn!("BMP581: read timed out");
+                    failed = Some("BMP581");
+                }
+            }
+        }
+
+        // The chip answers but is idle or stuck: the bus is fine and the mag keeps
+        // running, so only the barometer is started again.
+        #[cfg(feature = "board-rev-b")]
+        if baro_stopped {
+            baro = None;
+            if baro_restarts < BARO_MAX_RESTARTS {
+                baro_restarts += 1;
+                crate::elle_event!(
+                    warn,
+                    crate::event::EVT_BARO_RESTARTED,
+                    "BMP581: stopped, starting it again ({} of {})",
+                    baro_restarts,
+                    BARO_MAX_RESTARTS
+                );
+                baro = init_baro(bus).await;
+            } else {
+                crate::elle_event!(
+                    error,
+                    crate::event::EVT_BARO_INIT_FAILED,
+                    "BMP581: keeps stopping, off for this boot"
+                );
             }
         }
 
@@ -379,10 +434,65 @@ async fn init_mag(mag: &mut Mmc5616waAsync<Dev>) -> bool {
     }
 }
 
+/// Publish a barometer reading with its climb rate.
+#[inline(always)]
+fn publish_baro(
+    pressure_hpa: f32,
+    temperature_c: f32,
+    alt: f32,
+    prev_baro: &mut Option<(f32, Instant)>,
+    vario_filtered: &mut f32,
+) {
+    let now = Instant::now();
+    // Vario from altitude differentiation + EMA (alpha 0.3, ~150 ms at 20 Hz)
+    let raw_vario = match *prev_baro {
+        Some((prev_alt, prev_time)) => {
+            let dt_s = (now - prev_time).as_micros() as f32 / 1_000_000.0;
+            if dt_s > 0.001 {
+                (alt - prev_alt) / dt_s
+            } else {
+                0.0
+            }
+        }
+        None => 0.0,
+    };
+    *vario_filtered = *vario_filtered * 0.7 + raw_vario * 0.3;
+    *prev_baro = Some((alt, now));
+    BARO.publish(BaroReading {
+        pressure_hpa,
+        temperature_c,
+        altitude_m: alt,
+        vario_ms: *vario_filtered,
+        sample_us: now.as_micros(),
+    });
+}
+
+/// Start the barometer (rev B: BMP581 at 0x46, 50 Hz; see the driver).
+#[cfg(feature = "board-rev-b")]
+async fn init_baro(bus: &'static Bus) -> Option<Baro> {
+    let mut delay = embassy_time::Delay;
+    let start = Baro::init(I2cDevice::new(bus), &mut delay);
+    match with_timeout(Duration::from_millis(200), start).await {
+        Ok(Ok(baro)) => {
+            info!("BMP581: initialized at 0x46 (pressure + temperature)");
+            return Some(baro);
+        }
+        Ok(Err(e)) => warn!("BMP581: init failed: {}", Debug2Format(&e)),
+        Err(_) => warn!("BMP581: init timed out"),
+    }
+    crate::elle_event!(
+        warn,
+        crate::event::EVT_BARO_INIT_FAILED,
+        "BMP581: init failed"
+    );
+    None
+}
+
 /// Find the barometer and configure it (osrs_p x8, osrs_t x1, IIR coef 3, ODR
 /// 50 Hz: datasheet standard resolution). The board straps it to 0x76; 0x77 is
 /// tried after that.
-async fn init_baro(bus: &'static Bus) -> Option<bmp390::Bmp390<Dev>> {
+#[cfg(not(feature = "board-rev-b"))]
+async fn init_baro(bus: &'static Bus) -> Option<Baro> {
     let config = bmp390::Configuration {
         iir_filter: bmp390::Config {
             iir_filter: bmp390::IirFilter::coef_3,

@@ -5,7 +5,7 @@ One [semantic version](https://semver.org) covers the whole workspace:
 host tools carry the same number. They have to agree anyway: postcard-rpc endpoint
 keys are hashes of the request and response schemas, so a host built from a different
 ICD simply gets no answer.
-The vendored `mmc5616wa` and `sam-m10q` drivers inherit it too; `bmp390` keeps its
+The `mmc5616wa`, `sam-m10q`, `icm45686` and `bmp581` drivers inherit it too; `bmp390` keeps its
 upstream version so the crates.io patch still matches.
 
 The version reaches the outside in four places, with no code to keep in sync:

@@ -18,6 +18,7 @@ members = [
     "drivers/sam-m10q",
     "drivers/bmp390",
     "drivers/icm45686",
+    "drivers/bmp581",
 ]
 
 [workspace.package]
@@ -37,6 +38,7 @@ elle-app = { path = "crates/elle-app" }
 elle-nav = { path = "crates/elle-nav" }
 mmc5616wa = { path = "drivers/mmc5616wa", features = ["defmt", "async"] }
 icm45686 = { path = "drivers/icm45686", features = ["defmt"] }
+bmp581 = { path = "drivers/bmp581", features = ["defmt"] }
 sam-m10q = { path = "drivers/sam-m10q", features = ["defmt"] }
 
 # External dependencies - Embassy ecosystem (pinned to git HEAD for multicore executor support)

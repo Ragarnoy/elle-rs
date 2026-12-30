@@ -428,6 +428,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "bmp581"
+version = "0.3.0"
+dependencies = [
+ "defmt 1.2.0",
+ "embedded-hal 1.0.0",
+ "embedded-hal-async",
+ "libm",
+]
+
+[[package]]
 name = "bs58"
 version = "0.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1310,6 +1320,7 @@ dependencies = [
  "aligned",
  "block-device-adapters",
  "bmp390",
+ "bmp581",
  "cortex-m",
  "crc",
  "crsf",
