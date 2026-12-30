@@ -233,6 +233,8 @@ impl<'a> Imu<'a> {
         }
 
         let mut consecutive_errors: u32 = 0;
+        // FIFO overflows and read errors since boot (`ImuStatus::error_count`).
+        let mut error_count: u32 = 0;
         #[cfg(not(feature = "tap-cal-lock"))]
         let mut tap_counter: u32 = 0;
         let mut last_catchup_event: Option<Instant> = None;
@@ -339,6 +341,7 @@ impl<'a> Imu<'a> {
                     Ok(None) => break,
                     Err(icm426xx::Error::FifoOverflow) => {
                         // FIFO overflowed — flush and restart
+                        error_count = error_count.saturating_add(1);
                         let _ = icm.reset_fifo();
                         crate::elle_event!(
                             warn,
@@ -349,6 +352,7 @@ impl<'a> Imu<'a> {
                     }
                     Err(e) => {
                         consecutive_errors += 1;
+                        error_count = error_count.saturating_add(1);
                         if consecutive_errors % 100 == 1 {
                             crate::elle_event!(
                                 warn,
@@ -381,7 +385,7 @@ impl<'a> Imu<'a> {
 
                 let mut status = IMU_STATUS.write().await;
                 status.last_update = Instant::now();
-                status.error_count = 0;
+                status.error_count = error_count;
             }
 
             match bias_result {

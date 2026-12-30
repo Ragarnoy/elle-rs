@@ -562,7 +562,7 @@ pub struct StatusMessage {
     timestamp: u64,
     /// Control loop time in microseconds
     loop_time_us: u32,
-    /// IMU error count
+    /// IMU errors since boot (FIFO overflows and read errors)
     imu_errors: u32,
     /// Calibration status (0=uncalibrated, 1=calibrated)
     calibrated: u8,

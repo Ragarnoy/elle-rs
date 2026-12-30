@@ -20,6 +20,8 @@ pub use elle_control::flight_law::Attitude as AttitudeData;
 pub struct ImuStatus {
     pub initialized: bool,
     pub calibrated: bool,
+    /// FIFO overflows and read errors since boot, published with the next good
+    /// sample.
     pub error_count: u32,
     pub(crate) last_update: Instant,
 }
