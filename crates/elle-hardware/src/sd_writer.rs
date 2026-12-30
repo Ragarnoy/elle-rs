@@ -44,10 +44,10 @@ use embassy_sync::signal::Signal;
 use embassy_time::Instant;
 use embedded_fatfs::{Date, DateTime, FsOptions, Time, TimeProvider};
 use embedded_hal_async::spi::{ErrorType, Operation, SpiDevice};
-use embedded_io_async::Write;
+use embedded_io_async::{Seek, SeekFrom, Write};
 use static_cell::StaticCell;
 
-use block_device_adapters::BufStream;
+use block_device_adapters::{BufStream, BufStreamError};
 use sdspi::SdSpi;
 
 use core::sync::atomic::{AtomicBool, Ordering};
@@ -188,6 +188,9 @@ const fn is_leap(y: u32) -> bool {
 
 /// Session file counter — seeded from existing files on SD card after mount.
 static FILE_COUNTER: core::sync::atomic::AtomicU16 = core::sync::atomic::AtomicU16::new(0);
+
+/// Times the boot directory scan is tried before recording is given up.
+const DIR_SCAN_ATTEMPTS: u32 = 3;
 
 /// Format a log filename as LOG_NNNN.ulg using the session counter.
 ///
@@ -330,28 +333,56 @@ pub async fn sd_writer_task(
     // stores uppercase even for files we create as lowercase, and cards written
     // by older firmware hold literal `LOG_NNNN.ULG`. Missing them would reset
     // the counter to 0 and overwrite existing logs.
-    {
-        let root = fs.root_dir();
-        let mut max_num: i32 = -1;
-        let mut iter = root.iter();
-        while let Some(Ok(entry)) = iter.next().await {
-            let raw_name = entry.short_file_name_as_bytes();
-            // Match "LOG_NNNN.ULG" (12 bytes with dot separator)
-            if raw_name.len() >= 12
-                && raw_name[..4].eq_ignore_ascii_case(b"LOG_")
-                && raw_name[8..12].eq_ignore_ascii_case(b".ULG")
-                && let Ok(s) = core::str::from_utf8(&raw_name[4..8])
-                && let Ok(n) = s.parse::<i32>()
-                && n > max_num
-            {
-                max_num = n;
+    //
+    // A failed scan is repeated: a partial one would seed the counter with a
+    // number already used.
+    let mut scan_attempt = 1;
+    let start = loop {
+        let scan: Result<u16, embedded_fatfs::Error<BufStreamError<sdspi::Error>>> = async {
+            // After a failed read, `BufStream` can hold a damaged copy of the
+            // sector it had cached. Reading the FAT, away from the directory,
+            // replaces it.
+            fs.read_status_flags().await?;
+            let root = fs.root_dir();
+            let mut max_num: i32 = -1;
+            let mut iter = root.iter();
+            while let Some(entry) = iter.next().await {
+                let entry = entry?;
+                let raw_name = entry.short_file_name_as_bytes();
+                // Match "LOG_NNNN.ULG" (12 bytes with dot separator)
+                if raw_name.len() >= 12
+                    && raw_name[..4].eq_ignore_ascii_case(b"LOG_")
+                    && raw_name[8..12].eq_ignore_ascii_case(b".ULG")
+                    && let Ok(s) = core::str::from_utf8(&raw_name[4..8])
+                    && let Ok(n) = s.parse::<i32>()
+                    && n > max_num
+                {
+                    max_num = n;
+                }
             }
+            Ok((max_num + 1).max(0) as u16)
         }
-        let start = (max_num + 1).max(0) as u16;
-        FILE_COUNTER.store(start, core::sync::atomic::Ordering::Relaxed);
-        if start > 0 {
-            info!("SD: found existing logs, next file: LOG_{:04}.ulg", start);
+        .await;
+        match scan {
+            Ok(start) => break start,
+            Err(e) => warn!("SD: directory scan failed: {}", defmt::Debug2Format(&e)),
         }
+        if scan_attempt >= DIR_SCAN_ATTEMPTS {
+            // Creating a file reads the same directory, so nothing could be
+            // recorded either.
+            crate::elle_event!(
+                error,
+                crate::event::EVT_ULOG_INIT_FAILED,
+                "SD: directory unreadable, not recording"
+            );
+            return;
+        }
+        scan_attempt += 1;
+        embassy_time::Timer::after_millis(100).await;
+    };
+    FILE_COUNTER.store(start, core::sync::atomic::Ordering::Relaxed);
+    if start > 0 {
+        info!("SD: found existing logs, next file: LOG_{:04}.ulg", start);
     }
 
     SD_READY.store(true, Ordering::Release);
@@ -390,11 +421,25 @@ pub async fn sd_writer_task(
         // Busy from here: creating the file writes the directory and FAT too.
         SD_FILE_OPEN.store(true, Ordering::Release);
 
-        // Open a new log file
-        let filename = next_log_name();
-        let root = fs.root_dir();
+        // Open a new log file. `create_file` opens an existing file at its start
+        // without truncating it, so skip a name that already holds data.
+        let (filename, created) = loop {
+            let filename = next_log_name();
+            let created = match fs.root_dir().create_file(filename.as_str()).await {
+                Ok(mut f) => match f.seek(SeekFrom::End(0)).await {
+                    Ok(0) => Ok(f),
+                    Ok(size) => {
+                        warn!("SD: {} holds {} bytes, skipped", filename.as_str(), size);
+                        continue;
+                    }
+                    Err(e) => Err(e),
+                },
+                Err(e) => Err(e),
+            };
+            break (filename, created);
+        };
 
-        let mut file = match root.create_file(filename.as_str()).await {
+        let mut file = match created {
             Ok(f) => f,
             Err(e) => {
                 SD_FILE_OPEN.store(false, Ordering::Release);
