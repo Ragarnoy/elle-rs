@@ -78,7 +78,7 @@ punishes it.
 | Step | Finding | Change | Needs | Gate before the next |
 |------|---------|--------|-------|----------------------|
 | 1 | — | Refuse the **first** arm of a boot without a live IMU; red LED | — | Bench rows 1a–1c |
-| 2 | F181 | Feed the watchdog from the control loop; attitude control ends until power-off after too much missing attitude, red LED; no flash write while Core 1 is silent; `NOATT` flight-mode text | 1 | Bench rows 2a–2h, one normal flight per airframe |
+| 2 | F181 | Feed the watchdog from the control loop; attitude control ends until power-off after too much missing attitude, red LED; no flash write while Core 1 is silent; `NOATT` flight-mode text | 1 | Bench rows 2a–2i, one normal flight per airframe |
 | 3 | F196 | Reject empty and all-zero samples, and count them as missing | 2 | Bench rows 3a–3c, one normal flight |
 | 4 | F197 | INT1 timeout and in-place re-initialisation | 3; resume limit settled (open question 3) | Bench rows 4a–4d, one normal flight |
 | 5 | F182 | Boot without an IMU; arming allowed in that state only after a watchdog reset | 1–4 | Bench rows 5a–5e |
@@ -129,10 +129,10 @@ the arming diagram and a new IMU state diagram.
   `armed_once: bool`, set on every arm and never cleared. A completed gesture or an
   explicit `arm()` is refused when `imu_block && !armed_once`. The gesture is used up, as
   with the ESC-config lock.
-- `imu_block` = no attitude sample younger than `IMU_MAX_AGE_MS` (100 ms) (from step 2 also:
-  too much missing time in the last 10 s), and this boot was **not** caused by a watchdog
-  timeout. `boot_mode::init` already reads the reset
-  cause; it keeps it in a static (F185 needs the same one, whichever lands first).
+- `imu_block` = no attitude sample younger than `IMU_MAX_AGE_MS` (100 ms), from step 2
+  on also too much missing time in the last 10 s; and this boot was **not** caused by a
+  watchdog timeout. `boot_mode::init` already reads the reset cause; it keeps it in a static
+  (F185 needs the same one, whichever lands first).
 - `take_arm_refused()` returns the reason instead of a bool, so 75 and 172 are told apart.
   Only `rpc.rs` polls it today; `flight.rs` has to as well.
 - LED while disarmed with no live IMU: rapid flash red (new `colors::RED`), ahead of the
@@ -178,8 +178,12 @@ the arming diagram and a new IMU state diagram.
   - The texts of 61, 101, 112 and 155 widen from "save" or "erase" to "write refused or
     failed" (OPERATIONS.md, host labels).
 - `CrsfFlightMode` gains `attitude_ok`. While false the text is `NOATT` instead of
-  `STAB`, `AHLD`, `HDG` and the disarmed texts; `MANU`, `!FS!` and `ESCCFG` stay. An
-  EdgeTX logical switch can announce it. The LED is no use in the air.
+  `STAB`, `AHLD`, `HDG` and the disarmed texts; `MANU`, `!FS!` and `ESCCFG` stay. The
+  LED is no use in the air, so the pilot has to **hear** it. Whether the radio can announce
+  a text sensor is not verified: EdgeTX logical switches may only compare numeric sensors,
+  and OPERATIONS.md's advice for `WAIT H` rests on the same assumption. Bench row 2i
+  settles it. If it can't, a small Lua script on the radio reads the text. Until one of the
+  two works, count `NOATT` as something the pilot sees only when looking at the radio.
 - **When attitude control comes back.** The aircraft turned while no attitude arrived and
   nobody integrated it, so the quaternion is wrong by up to body rate × missing time, and
   takes tens of seconds to converge (0009). **Nothing bounds the rate.** The 90°/s
@@ -351,6 +355,19 @@ changes on purpose when it arms. Finish 0007 and delete the oracle first (TODO a
   - An IMU that comes back on the ground needs the seed again: the re-seed trigger list in
     0009 (mag offsets, level mount) gains "IMU re-initialised", still and disarmed.
   - Steps 1–4 don't need 0009, and 0009 doesn't need them. Step 6 needs its Part B.
+- **0011** (arming gesture low-high-low, sticks after a failsafe; a draft on its own
+  branch). Either can land first, but both change `arming.rs` and `system.rs`.
+  - `imu_block` is checked on the last step of the gesture, whichever gesture it is. A
+    refused arm uses the gesture up: today it takes another up-down, under 0011 it goes back
+    to `NeedLow`, with the stick already there. 0011's RPC arm check comes on top.
+  - 0011 wants the attitude controller to run while disarmed. It gets `control_attitude`, so
+    it falls back to the sticks when the attitude is not trusted, as when armed. That also
+    lets the pilot see it before arming: tilt the airframe, nothing moves.
+  - FM text while disarmed: 0011's `LOWTHR` before `NOATT`, since it lasts only as long as
+    the stick is up.
+  - Both need the 0007 oracle gone; do that once, with the golden outputs 0011 describes.
+  - F199 (autotune save after a disarm in the air) is a prerequisite there and closes a gap
+    here.
 - **F185** (reset cause reported at boot) is separate and small. It is worth landing with
   step 1, since the static is shared.
 
@@ -360,7 +377,8 @@ changes on purpose when it arms. Finish 0007 and delete the oracle first (TODO a
 - **New events** (block 70–79; whoever lands first takes the number): 72 IMU lost, no good
   sample; 73 IMU delivering again; 74 booted without an IMU; 75 arming refused, IMU not
   delivering; 76 attitude control withheld until power-off (step 2). Host labels and
-  OPERATIONS.md rows for each. 70 and 71 keep their meaning. 40, 41 and 42 keep theirs, rate-limited.
+  OPERATIONS.md rows for each. 70 and 71 keep their meaning. 40, 41 and 42 keep theirs,
+  rate-limited.
 - **RPC:** `arm` can be refused with event 75. New endpoint `elle/bench/imu-fault`,
   answered only by `imu-fault` builds (Verification). No existing type changes.
 - **Flash:** none.
@@ -374,7 +392,7 @@ changes on purpose when it arms. Finish 0007 and delete the oracle first (TODO a
 |------|--------|------------|
 | Core 1 hangs in software and is no longer cleared by a reset (step 2) | Sticks until landing; no mag, baro or attitude | Better than a reset, which cuts the engines and needs a new gesture. No such hang is on record |
 | A Core 0 path waits for Core 1 and was missed | Loop stalls, the watchdog resets as today | Step 2 lists the two found; bench rows 2c and 2d hang and panic Core 1 for minutes, with a save attempt |
-| Fallback in the middle of a manoeuvre: a stick held for a bank **angle** becomes elevon **deflection** | Sudden roll or pitch, full stick being full throw | As today after 20 ms, but it now lasts. `NOATT` tells the pilot; OPERATIONS.md: on `NOATT`, ease the sticks to centre, select Manual, land |
+| Fallback in the middle of a manoeuvre: a stick held for a bank **angle** becomes elevon **deflection** | Sudden roll or pitch, full stick being full throw | As today after 20 ms, but it now lasts. `NOATT` tells the pilot, by voice if row 2i works out; OPERATIONS.md: on `NOATT`, ease the sticks to centre, select Manual, land |
 | First-arm guard refuses a good aircraft (step 1) | Pilot can't take off | Ground only, before the first arm; needs a 100 ms gap in a 1 kHz stream; red LED and event 75 say why |
 | Guard blocks a re-arm in the air | No engines | `armed_once`, and no guard at all after a watchdog timeout; host tests for both |
 | **Brown-out** in the air: it looks like a power-on | Guard applies. With a dead IMU too, arming is refused; surfaces are live | Two faults at once; today it ends in no control at all. Open question 1 |
@@ -439,10 +457,9 @@ injects faults inside the driver, below the code under test. `compile_error!` wi
 `rpc-control`, so it can't get into a flight build; listed in `GetBuildInfo`. Faults, by
 `elle direct imu-fault <kind>`: `silent` (no interrupt, no data), `int` (interrupt ignored,
 data fine), `zero`, `ones` (every byte 0x00 / 0xFF), `zero2` (every second
-sample 0x00), `reset` (a **real** soft reset of the
-chip), `hang` and `panic` (Core 1), `hang0` (Core 0 loop), each until cleared or for a
-given time, and `boot` (the IMU doesn't answer after the next reset either, kept in watchdog
-scratch 2). The feature lands with step 1; each step adds the faults its rows need.
+sample 0x00), `reset` (a **real** soft reset of the chip), `hang` and `panic` (Core 1),
+`hang0` (Core 0 loop), each until cleared or for a given time, and `boot` (the IMU doesn't
+answer after the next reset either, kept in watchdog scratch 2). The feature lands with step 1; each step adds the faults its rows need.
 
 **Props off.** RPC+RC build with `imu-fault`, transmitter on, SD card in. "Sticks" means:
 surfaces follow the sticks directly and motors follow the throttle.
@@ -460,6 +477,7 @@ surfaces follow the sticks directly and motors follow the throttle.
 | 2f | 2 | Armed, Stabilized: `silent` for 5 s, then clear; disarm, re-arm | 83, 80, 70, then 71 and 76. The attitude on the radio moves again, surfaces **stay on the sticks**, also after the re-arm. Red flash while disarmed although the IMU is fine, `NOATT`. A power cycle clears both. ULog `attitude_data` and `nav` go on after the gap, `controller` shows no attitude control |
 | 2g | 2 | Armed: `silent` for 60 ms; again after 15 s; then twice within 5 s | Stabilized returns each time until the last, which gives 76 |
 | 2h | 2 | Armed once, disarmed: a mag cal save, both cal clears, 10 times | No 76: a flash pause is not a loss |
+| 2i | 2 | On the real radio: a logical switch and voice alert on FM = `NOATT`; if the radio doesn't offer it, a Lua script. Then `silent` | The alert sounds within a few seconds, not in normal use. Record which of the two worked, and correct OPERATIONS.md |
 | 3a | 3 | Armed, Stabilized, airframe held banked: `zero` | Sticks within 20 ms, 42 at ≤ 1/s, no deflection held against the bank |
 | 3b | 3 | Same, `ones` | Sticks within 20 ms, 41 at ≤ 1/s |
 | 3c | 3 | Armed, Stabilized: `zero2` | 42, then 76 within ~0.3 s; sticks. Before the first arm: arming refused (75), possible again ~10 s after clearing it |
@@ -524,7 +542,8 @@ now; that is a doc fix and doesn't wait for this proposal.
 ## Doc updates
 
 - [ ] `docs/OPERATIONS.md`: arming refusal, IMU loss, boot without an IMU, LED, `NOATT`,
-  events 72–76, wider 61/101/112/155; events 70 and 80 corrected now
+  events 72–76, wider 61/101/112/155; how the radio announces the FM text, as row 2i found
+  it (also for `WAIT H`); events 70 and 80 corrected now
 - [ ] `STATE_DIAGRAMS.md`: arming guard; IMU state diagram
 - [ ] `TEST_PLAN.md`: 6.12
 - [ ] `CLAUDE.md`: watchdog and supervisor, IMU pipeline, boot, `imu-fault` feature
