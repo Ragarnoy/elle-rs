@@ -6,7 +6,7 @@
 | Airframes | both |
 | Date | 2026-12-30 |
 | Version impact | breaking, so a 0.x minor bump ([rules](../VERSIONING.md#bump-rules)): what the failsafe does on IMU loss changes, one arming refusal is added |
-| Surfaces | operator behaviour (IMU loss, boot without an IMU, first arm, LED, flight-mode text), event codes (72–76 added). RPC gains a bench-only endpoint; no flash or ULog layout change |
+| Surfaces | operator behaviour (IMU loss, boot without an IMU, first arm, LED, flight-mode text), event codes (72–76 added; 61, 101, 112, 155 also for refused clears and erases). RPC gains a bench-only endpoint; no flash or ULog layout change |
 
 ## Motivation
 
@@ -102,7 +102,7 @@ that missed all of it.
 | IMU silent or Core 1 hung, armed, Manual | Reset at ~2.5 s although Manual needs no IMU | Nothing changes for the pilot | 2 |
 | IMU silent or Core 1 hung, then RC failsafe or kill switch, then link back / kill released | Reset | Failsafe and kill as today; re-arm with the gesture, fly on the sticks | 1, 2 |
 | IMU or Core 1 lost on the ground before the first arm | Reset into an endless wait | Loop runs, LED flashes red, arming refused (event 75) | 1, 2 |
-| PID save, calibration save or erase while Core 1 is silent | Core 0 waits for ever for Core 1 to pause; reset after 6 s | Refused with the existing "save failed" events | 2 |
+| PID or calibration save or clear, or ULog erase, while Core 1 is silent | Core 0 waits for ever for Core 1 to pause; reset after 6 s | Refused: nothing changes, live or stored, and a failure event is sent (101, 112, 155 or 61) | 2 |
 | MISO stuck low (all-zero samples) | Frozen attitude flown as fresh, no event | Rejected, event 42; sticks after 20 ms | 3 |
 | Intermittent IMU: more than ~1 % of the samples empty | Each one is rotation that is never integrated; Stabilized follows the drifting attitude, no event | Event 42, then 76: sticks until power-off. Before the first arm: arming refused (75) | 3 |
 | INT1 line lost, SPI fine | As a dead IMU | Samples are polled instead; Stabilized keeps working, event 45 (catch-up) repeats at 1/s | 4 |
@@ -146,16 +146,36 @@ the arming diagram and a new IMU state diagram.
 - What still resets the chip: a control loop stuck for 500 ms, a panic or fault on Core 0,
   and Core 1 stopping **inside a critical section** (the lock is shared between the cores,
   so Core 0 stops with it). These are the cases where a reset is the only way out.
-- **Nothing on Core 0 may wait for Core 1.** Two places do today:
+- **Nothing on Core 0 may wait for Core 1.** Two kinds of place do today:
   - The LED block of both loops awaits `IMU_STATUS.read()`, a lock that Core 1 takes
     1000 times a second. It becomes `try_read()` and keeps the previous pattern on a miss.
   - A flash write calls `pause_core1()`, which spins until Core 1 answers. The flash
     manager checks for a sample younger than `IMU_MAX_AGE_MS` before any write or erase,
     waiting up to `FLASH_IMU_WAIT_MS` (100 ms, for the first sample after the previous
-    pause), and otherwise answers with the request's existing failure response. Loads only
-    read, which doesn't pause Core 1, and stay as they are. The check is on samples, so it
-    also refuses while Core 1 is alive with a dead IMU: more than needed, but with no
-    second signal to maintain.
+    pause), and otherwise refuses. The check is on samples, so it also refuses while Core 1
+    is alive with a dead IMU: more than needed, but with no second signal to maintain.
+  - The boot-time loads are not checked. They only read, which doesn't pause Core 1, **as
+    long as the map is intact**: `sequential-storage` repairs a corrupt one inside
+    `fetch_item`, and that writes. A corrupt profile region **and** a Core 1 that doesn't
+    run would hang such a load and reset the board again and again (after 6 s each time).
+    Two faults at once, and not covered. A ULog peek can repair too, so it is checked like
+    a write.
+- **A refused request must not look like a success.** The three saves already report a
+  failed answer. The others don't look at it, which is wrong today for any failed write:
+  - `RpcCommand::ClearMagCal` (`rpc.rs`) zeroes the live offsets and sends 114 "cleared"
+    whatever the answer. It must wait for `ProfileEntryCleared` first; otherwise the live
+    offsets stay and it sends 112.
+  - `level_cal::clear()` applies the identity first and ignores the answer. Flash first,
+    then the live mount and 156; otherwise 155.
+  - `clear_pid_from_flash()` only logs over defmt. It sends 101 as well.
+  - `RpcCommand::EraseULog` sends 34 "erased" whatever the answer. It must check for
+    `ULogEraseSuccess`; otherwise 61, sent by the flash manager when it refuses.
+  - `PopULog` has no failure answer: a failed pop says `ULogEmpty`, which its caller
+    ignores. `PopAndPeekULog` must check for `ULogPopSuccess`, or the host gets the same
+    item again; otherwise it ends the extraction, as it does while armed. A refused pop or
+    peek sends 61, to say that the extraction was cut short.
+  - The texts of 61, 101, 112 and 155 widen from "save" or "erase" to "write refused or
+    failed" (OPERATIONS.md, host labels).
 - `CrsfFlightMode` gains `attitude_ok`. While false the text is `NOATT` instead of
   `STAB`, `AHLD`, `HDG` and the disarmed texts; `MANU`, `!FS!` and `ESCCFG` stay. An
   EdgeTX logical switch can announce it. The LED is no use in the air.
@@ -330,10 +350,11 @@ changes on purpose when it arms. Finish 0007 and delete the oracle first (TODO a
 
 ## Interfaces
 
-- **Events** (block 70–79; whoever lands first takes the number): 72 IMU lost, no good
-  sample; 73 IMU delivering again; 74 booted without an IMU; 75 arming refused, no live
-  IMU; 76 attitude control withheld until power-off (step 2). Host labels and OPERATIONS.md rows for
-  each. 70 and 71 keep their meaning. 40, 41 and 42 keep theirs, rate-limited.
+- **Events:** 61, 101, 112 and 155 are also sent for refused or failed clears and erases.
+- **New events** (block 70–79; whoever lands first takes the number): 72 IMU lost, no good
+  sample; 73 IMU delivering again; 74 booted without an IMU; 75 arming refused, IMU not
+  delivering; 76 attitude control withheld until power-off (step 2). Host labels and
+  OPERATIONS.md rows for each. 70 and 71 keep their meaning. 40, 41 and 42 keep theirs, rate-limited.
 - **RPC:** `arm` can be refused with event 75. New endpoint `elle/bench/imu-fault`,
   answered only by `imu-fault` builds (Verification). No existing type changes.
 - **Flash:** none.
@@ -386,6 +407,9 @@ changes on purpose when it arms. Finish 0007 and delete the oracle first (TODO a
   the arm for 10 s and keeps the trust; one that starts armed and ends after a failsafe
   loses it; a 400 ms flash write doesn't, a 5 s gap with a 400 ms write in it does; trust
   starts false after a watchdog timeout and never returns.
+- The five callers above are async code on hardware signals with no host harness. If the
+  step moves their decision (answer → event, apply or keep) into a small pure function,
+  test that; the end-to-end check is bench row 2d.
 - `tests/imu_bursts.rs`: the pinned `icm426xx` (dev-dependency) on a mock SPI: 0x00, 0xFF
   and a real packet through `sample_ok`. It pins the driver behaviour F196 and F197 rest on.
 - `FlightLaw`: Stabilized in a bank, attitude stops, `core1_healthy` drops 2 s later →
@@ -425,7 +449,7 @@ surfaces follow the sticks directly and motors follow the throttle.
 | 2a | 2 | Armed, Stabilized, throttle ~20 %: `silent` for 5 min | 83 and 80 at once, 70 at 2 s, `NOATT`; sticks throughout, no reset, stays armed |
 | 2b | 2 | During 2a: transmitter off 5 s, then on, gesture. Again with the kill switch | 14 / 15 or 16 / 17, motors stop, **no reset**, re-arms, sticks |
 | 2c | 2 | `hang`, then `panic`, armed, 5 min each | As 2a. Each needs a power cycle afterwards |
-| 2d | 2 | During 2c, disarmed: `savepid`, `mag cal clear` | Refused as failed, loop keeps running, no reset |
+| 2d | 2 | During 2c, disarmed, both calibrations stored: `mag cal clear`, `level cal clear`, `ulog erase`; eagle also `savepid`, `clearpid` (the dart ignores both, `IGNORE_PID_FLASH`) | 112, 155, 61; eagle 101 twice. Never 114, 156 or 34. `mag cal` and `level cal` still show the calibration, and it loads (115, 157) after the power cycle. Loop keeps running, no reset |
 | 2e | 2 | `hang0` | Reset within ~0.5 s: the watchdog still works |
 | 2f | 2 | Armed, Stabilized: `silent` for 5 s, then clear; disarm, re-arm | 83, 80, 70, then 71 and 76. The attitude on the radio moves again, surfaces **stay on the sticks**, also after the re-arm. Red flash while disarmed although the IMU is fine, `NOATT`. A power cycle clears both |
 | 2g | 2 | Armed: `silent` for 60 ms; again after 15 s; then twice within 5 s | Stabilized returns each time until the last, which gives 76 |
@@ -494,7 +518,7 @@ now; that is a doc fix and doesn't wait for this proposal.
 ## Doc updates
 
 - [ ] `docs/OPERATIONS.md`: arming refusal, IMU loss, boot without an IMU, LED, `NOATT`,
-  events 72–76; events 70 and 80 corrected now
+  events 72–76, wider 61/101/112/155; events 70 and 80 corrected now
 - [ ] `STATE_DIAGRAMS.md`: arming guard; IMU state diagram
 - [ ] `TEST_PLAN.md`: 6.12
 - [ ] `CLAUDE.md`: watchdog and supervisor, IMU pipeline, boot, `imu-fault` feature
