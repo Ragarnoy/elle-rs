@@ -7,6 +7,30 @@ the surface they break: operator behaviour, RPC ICD, flash profile, ULog or even
 ## [Unreleased]
 
 ### Changed
+- Status LED follows the state within ~50 ms instead of up to 4 s (operator
+  behaviour), so armed, failsafe, the link warning and level-cal collection show when
+  they happen.
+- Events 114 and 156 (mag / level cal cleared) and 34 (ULog flash erased) are sent
+  only when the flash operation succeeded, and a failed mag cal save no longer sends
+  112 (event codes).
+- RPC builds send events 10 / 11 on every arm and disarm, whatever the cause, as
+  flight builds do; 11 is now a warning there too (event codes).
+- `imu-raw-log` builds write `imu_raw_mag` with every `imu_raw_ctx` as well as on
+  change (ULog, additive, ~25 B/s, no layout change), so a mag change lost in a log
+  gap no longer makes a replay resynchronise on the old vector.
+- `elle mcp` clock fields (host tool): `link_status` `uptime_s` and `read time`
+  `uptime_us` are now `clock_epoch_ms`; the value always was Unix milliseconds, set
+  back to the build time at every boot.
+- Host tools refuse to guess between several debug probes (host tool): with more than
+  one attached they need `--probe VID:PID[:SERIAL]` or `PROBE_RS_PROBE`.
+- Host commands answer `requested` instead of stating an outcome (host tool): the
+  firmware acks a command when it is queued and may still refuse it. `arm` reads the
+  status back and fails unless the firmware reports armed.
+- The host checks autotune arguments (host tool): relay 1-10 degrees, and the TUI
+  refuses a mistyped relay, cycle count or rule instead of using the default.
+- `docs/OPERATIONS.md` has a *Known hazards* section: what the firmware does today
+  that a pilot would not expect (no behaviour change). Fixes for the arming and
+  IMU-loss entries are proposed in 0011 and 0012.
 - Eagle left elevon trim +150 → +100 µs (tuning, eagle only): new servos, zeroed
   flush on the bench with the `servo-zeroing` skill; right stays −100. Upward travel
   now stops at mixer 0.8 on both sides (left was 0.7).
@@ -61,6 +85,30 @@ the surface they break: operator behaviour, RPC ICD, flash profile, ULog or even
   flight, gliding included.
 
 ### Fixed
+- A CRC-valid CRSF frame too short for its type is dropped as a parse error instead of
+  panicking the parser (internal, no surface).
+- A read error in the boot directory scan could restart SD log numbering and overwrite
+  an existing log (ULog). The scan is tried three times; if it keeps failing, event 31
+  is sent and nothing is recorded.
+- ULog `system_status.imu_errors` and the RPC `imu_error_count` count FIFO overflows
+  and read errors since boot; they were always 0 (ULog, RPC ICD: meaning only, no
+  layout change).
+- Event 1 'GNSS: first fix' is sent on the first real fix, not on the first NAV-PVT
+  frame (event codes).
+- Event 44 'baro init failed' is no longer sent on every healthy boot (event codes):
+  0x76 is probed first and the event means both addresses failed.
+- TUI engine RPM uses the airframe's pole pairs (host tool): the eagle read 7/3 too
+  low. The TUI shows `ARMED ?` instead of `DISARMED` while the state is unknown and
+  polls status at 2 Hz.
+- `elle mcp` (host tool): a dropped link is reported and `connect` replaces it; boot
+  events are kept; `wait_for` waits out fields that are not valid yet;
+  `build_and_flash` always flashes the ELF it just built.
+- `elle-replay` (host tool): the VQF variants use the mag heading (`vqf-ce` scores in
+  `docs/ATTITUDE.md` updated); a FIFO backlog is not a mismatch; a damaged stretch of
+  a log is skipped and reported; `--simulate` never replaces a flight log; `--compare`
+  prints the reference's coverage of the turn time.
+- `TEST_PLAN.md` expectations that contradicted the firmware: the pitch correction
+  sign in 5.3, the `elevon` commands in 4.2 and the loop-time limits in 5.7.
 - Eagle magnetometer axes (operator behaviour, ULog; proposal 0010): the MMC5616WA
   sits a quarter turn round from the IMU on the rev A board, and its field was fused
   as if their axes were parallel, so the eagle's heading read ~90° off and shifted
@@ -72,6 +120,12 @@ the surface they break: operator behaviour, RPC ICD, flash profile, ULog or even
   older logs with the alignment applied.
 
 ### Added
+- Event 64: a stored setting (PID gains, mag cal, level cal) was rejected, unreadable
+  or timed out at boot and its default is in use. Event 65: clearing a stored setting
+  failed, so it returns at the next boot. Event 66: a mag cal could not be saved and
+  lasts until reboot (event codes).
+- CI runs the host tool, sensor driver and RPC framing tests, governor tests for the
+  eagle, and tests that pin control directions and limits; it builds with `--locked`.
 - Engine beep on demand (RPC ICD, operator behaviour, bench): new endpoint
   `elle/engine/beep` (`u8` 1-5 → `AckResp`), TUI and `elle direct` `beep <1-5>`, MCP
   `beep`. RPC builds send that DShot beep command through the engines, disarmed only,
