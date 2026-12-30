@@ -111,6 +111,8 @@ stateDiagram-v2
 
 - The mode follows CH6 armed or not. In RPC mode it comes from `mode` commands and
   heading hold from `SetHeadingHold` (explicit target, event 132).
+- With `rpc-rc` the mode follows CH6 but CH5 is not read: heading hold still comes from
+  `SetHeadingHold`, and Manual only suspends it (it resumes in Stabilized).
 - Manual: PID off. Stabilized: sticks set attitude (pitch ±25° dart / ±15° eagle, ±45° roll). AltitudeHold:
   0°/0° setpoint, throttle manual.
 - Heading hold replaces the roll stick with a heading controller (bank ≤ 25°).

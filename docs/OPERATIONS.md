@@ -15,13 +15,16 @@ named. If this page and the code disagree, the code is right — fix the page.
 What the firmware does today that a pilot would not expect. All but the last two were
 found by reading the code and running it on the host, and are not tested on the aircraft
 yet. The fixes change flight behaviour, so they go through proposals first: drafts
-[0011](changes/0011-arming-gesture.md) (arming) and [0012](changes/0012-imu-loss.md)
-(IMU loss).
+[0011](changes/0011-arming-gesture.md) (arming), [0012](changes/0012-imu-loss.md)
+(IMU loss) and 0006 (yaw sign, for heading hold; on its own branch, not merged).
 
 - **Do not use heading hold** (CH5, or `SetHeadingHold` over RPC). Its correction has
   the wrong sign: the aircraft banks away from the target heading, up to 25°, and keeps
   turning, with the roll stick ignored. Keep CH5 off. Way out: CH6 to Manual (at once),
-  or CH5 off (0.5 s).
+  or CH5 off (0.5 s, flight builds only: RPC builds don't read CH5). In `rpc-rc` builds
+  Manual only suspends a hold set over RPC: it comes back with Stabilized, and a failsafe
+  doesn't clear it either. End it with `heading off` in the TUI; `disarm` ends it too, but
+  stops the engines.
 - **Losing the IMU resets the flight controller**, in every mode. When the samples stop,
   Stabilized and AltitudeHold fall back to the sticks after 20 ms and event 70 follows at
   2 s, but the watchdog is then no longer fed: about 2.5 s after the last sample the
@@ -164,7 +167,7 @@ link until Ctrl-C, then send throttle 0 and disarm before exiting.
 | Channel | Function | Positions |
 |---------|----------|-----------|
 | CH1–CH4 | Roll, pitch, throttle, yaw | — |
-| CH5 | Heading hold | 2-pos: > 1024 = on (0.5 s debounce) |
+| CH5 | Heading hold (flight builds only) | 2-pos: > 1024 = on (0.5 s debounce) |
 | CH6 | Flight mode | < 500 Manual · < 1300 Stabilized · above AltitudeHold |
 | CH7 | Autotune | < 500 off · < 1300 pitch · above roll |
 | CH8 | Kill switch | > 1500 = kill (disarm) |

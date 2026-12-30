@@ -640,6 +640,9 @@ does nothing there):
 
 ### 6.5 Heading Hold (CH5, Stabilized)
 
+Flight build: RPC builds don't read CH5. Row 2 fails on today's firmware, which banks the
+wrong way ([Known hazards](docs/OPERATIONS.md#known-hazards)).
+
 | # | Action                                   | Expected                                                     | Pass |
 |---|------------------------------------------|--------------------------------------------------------------|------|
 | 1 | Stabilized, CH5 on                       | Event 130 after ~0.5 s; LED pulses blue when armed           | [ ]  |
