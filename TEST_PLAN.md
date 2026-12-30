@@ -521,13 +521,15 @@ Plot `commands.pitch` vs `commands.elevon_left_us` and `commands.elevon_right_us
 Plot `attitude_data.pitch` vs `commands.pitch_correction` during Stabilized mode
 (`commands.attitude_mode == 1`):
 
-Note: positive pitch_correction = elevons UP = nose-down push (correct). The PID
-works on raw attitude; `PITCH_INVERT` only flips the stick. `controller` has the same
+Note: positive pitch_correction = both elevons up = nose-up push. The PID computes
+setpoint − attitude, so with the stick centred the correction has the opposite sign to
+the tilt: nose up gives a negative correction, both elevons down
+(`commands.elevon_*_us` below 1500), as in 1.3 row 1. It works on raw attitude; `PITCH_INVERT` only flips the stick. `controller` has the same
 correction split into P/I/D terms.
 
 | # | Check                            | Expected                                             | Pass |
 |---|----------------------------------|------------------------------------------------------|------|
-| 1 | Positive pitch (nose up tilt)    | Positive pitch_correction (elevons up = nose down)   | [x]  |
+| 1 | Positive pitch (nose up tilt)    | Negative pitch_correction (elevons down = nose down) | [ ]  |
 | 2 | Positive roll (right tilt)       | Correction opposes tilt direction                    | [x]  |
 | 3 | Corrections track tilt magnitude | Larger tilt = larger correction                      | [x]  |
 
