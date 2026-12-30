@@ -13,9 +13,12 @@ raw stick in every mode, and starts again from nothing after every disarm, kill,
 failsafe and boot. The cost is one extra down-up of the throttle to restart the
 engines in the air.
 
-**Decision 2 (sticks).** Recommended: Stabilized and AltitudeHold keep flying the
-surfaces while disarmed, engines off. It decides what the pilot has during that extra
-down-up, so it lands **before or with** decision 1's gesture change, never after.
+**Decision 2 (sticks).** Recommended: with an RC pilot, Stabilized and AltitudeHold keep
+flying the surfaces while disarmed, engines off, and in both the sticks command the
+attitude. It decides what the pilot has during that extra down-up, so it lands
+**before or with** decision 1's gesture change, never after. Its price: with the sticks
+centred it holds the nose level, and a wing without thrust held level slows down until
+it stalls. The pilot has to lower the nose.
 
 ## Motivation
 
@@ -129,6 +132,8 @@ but in pure RPC the first `arm` after a silent host is processed before
 
 Failsafe and kill are not part of this. While either is active the surfaces are
 centred, as now. The question is what follows, with the link good and the engines off.
+It is a question about an RC pilot in the air, so it covers flight builds and `rpc-rc`.
+Pure RPC and ESC-config boots keep centred surfaces ([below](#rpc-builds-and-stop)).
 
 Host run on the eagle, 45° right bank, roll stick well right (asking for ~34°),
 elevons left/right in µs before trim: Stabilized held 1622 / 1377 before the loss, a
@@ -136,9 +141,9 @@ gentle roll back to the left.
 
 | Option | Elevons after the restore | For | Against |
 |--------|---------------------------|-----|---------|
-| **A. As now**, documented | 1499 / 1499 | Nothing moves on the bench | No pitch or roll control in the air until the re-arm or CH6 Manual |
+| **A. As now**, documented | 1499 / 1499 | Nothing moves on the bench. Centred elevons don't fight a glide: the nose is free to drop and keep speed (trimmed glide not measured) | No pitch or roll control in the air until the re-arm or CH6 Manual; a bank is never levelled |
 | **B. Sticks drive the elevons**, as in Manual | 1120 / 1878: near full throw, rolling **further right** | Simple; a stick always does something; nothing moves unless a stick does | The same stick means something else than half a second before, on an aircraft already banked, and changes back at the re-arm. In AltitudeHold sticks that did nothing suddenly do everything |
-| **C. The attitude controller keeps running**, engines off | 1615 / 1384 | The pilot has the aircraft from before the loss, minus thrust. Same meaning before, during and after the re-arm. It is what `STATE_DIAGRAMS.md` already says ("the mode follows CH6 armed or not"). Surface directions can be checked before flight without arming | Elevons react to handling on the ground, disarmed, kill off, CH6 not in Manual. Until 0009 lands they also follow the false tilt after boot |
+| **C. The attitude controller keeps running**, engines off | 1615 / 1384 | The pilot has the aircraft from before the loss, minus thrust. Same meaning before, during and after the re-arm. It is what `STATE_DIAGRAMS.md` already says ("the mode follows CH6 armed or not"). Surface directions can be checked before flight without arming | Elevons react to handling on the ground, disarmed, kill off, CH6 not in Manual. Until 0009 lands they also follow the false tilt after boot. **Centred sticks hold 0° pitch without thrust, which ends in a stall unless the pilot lowers the nose** |
 | **D. C, only after a disarm in the air** | 1615 / 1384 | Quiet bench | Nothing tells the air from the ground, so it becomes "was armed since boot": the same movement, with a hidden condition |
 
 The dart gives the same picture (1592 / 1407 before; B 1120 / 1878; C 1582 / 1416). C
@@ -151,6 +156,42 @@ control law. On the second point, both autotune checks and the LED also test
 `is_armed()` first, so they don't change. On the first, with the kill switch on or CH6
 in Manual the elevons don't react to handling; engines are off throughout.
 
+### Airspeed
+
+This is C's weak point, and the reason it needs a trained pilot. Nothing here measures
+airspeed or protects against a stall. The eagle has departed three times in five
+launches when high and slow ([`OPERATIONS.md`](../OPERATIONS.md#launch-eagle)).
+
+- Stabilized, sticks centred: 0° pitch is held, speed bleeds off, the angle of attack
+  grows, the wing stalls. A gives a passive aircraft instead: worse in a bank, better
+  for a pilot who does nothing.
+- C is still recommended because it gives the pilot the means: levelling at once, and
+  nose down on the stick, to −15° on the eagle and −25° on the dart. A gives neither.
+- This is not new behaviour of the law: armed in Stabilized with the throttle at zero
+  does the same today (host run: identical elevons, integrators zero).
+- **AltitudeHold is different, and must not hold level while disarmed.** Its setpoint is
+  fixed at 0°/0°, so the pilot could not lower the nose at all. Decided here:
+  **while disarmed, AltitudeHold uses the Stabilized setpoints**, i.e. the sticks (host
+  run, full pitch range on both airframes). Sticks that did nothing before the loss now
+  act, but as an attitude demand, smoothed and slew-limited, not as raw deflection. At
+  the re-arm it holds level again, before there is thrust, so the procedure says to leave
+  AltitudeHold first. Alternatives: centred elevons in that mode only (the pilot has to
+  find CH6 to get anything), or level hold as when armed (rejected: a stall the pilot
+  can't prevent).
+- Not proposed: a nose-down setpoint while disarmed. It would help a pilot who does
+  nothing, but the glide attitude isn't known. The glide flight below measures it; if the
+  loss of speed at 0° turns out quick, add it before step 3 is accepted.
+
+**Engines back in the air** (for OPERATIONS.md):
+
+1. **Lower the nose at once** and level the wings. Leave AltitudeHold for Stabilized.
+2. If the surfaces don't answer, the link is still lost or the kill is on.
+3. Throttle down, up past 30 %, down to zero: it arms. Then throttle up, wait for speed,
+   and only then raise the nose.
+4. Low, or no thrust after the second try: fly the landing, nose down until the flare.
+
+### What stays on, what stays off
+
 Under C, while disarmed:
 
 - The integrators stay at zero (`low_throttle` is already true when disarmed), the yaw
@@ -158,8 +199,32 @@ Under C, while disarmed:
 - **Heading hold must not run.** Today it survives a link loss and would take the roll
   stick in the glide (F18), with the wrong sign (F12). F18's fix, hold only while
   armed, is a prerequisite in both loops.
-- AltitudeHold levels the wings and ignores the sticks, as when armed.
 - CH6 Manual gives direct control, as now.
+- Events 80 and 83 can now fire. They report only while the controller is on, which
+  today means armed (host run: disarmed, held sample at 10 ms → 83, expired at 20 ms → 80;
+  neither today). A flash save while disarmed pauses Core 1, so a PID or calibration save
+  can bring them, and when the sample expires the sticks drive the elevons directly until
+  the next one. Kept, not silenced: in a glide they are real.
+
+### RPC builds and `stop`
+
+`FlightLaw` is shared, so C applied to every disarmed tick would reach further than the
+RC pilot. The condition for the controller is therefore: mode is Stabilized or
+AltitudeHold, Core 1 healthy, and **armed, or neither `explicit_arming_only` nor the
+arming lock set**. Host run with exactly that condition, both airframes:
+
+| Build | Disarmed in Stabilized or AltitudeHold | `stop` |
+|-------|----------------------------------------|--------|
+| Pure RPC | Centred, as now. There is no pilot in the air, and `mode stabilized` should not wake the surfaces on a bench | Unchanged: engines off, surfaces centred and they stay centred |
+| ESC-config boot, either build | Centred, as now (arming is locked) | Unchanged |
+| `rpc-rc` | C, as in flight | Engines off. The surfaces centre for one write, then the same tick's update hands them back to the pilot |
+
+For `rpc-rc` the last cell is a choice, not an accident: whoever types `stop` is not the
+pilot, and freezing the surfaces of an aircraft in the air would undo decision 2. Manual
+already behaves that way in this build. To centre them there, use the **kill switch**.
+OPERATIONS.md says today that `stop` zeroes the surfaces, in its pure-RPC section, where
+it stays true; the `rpc-rc` case gets its own line. The alternative, holding safe
+positions until the next arm, needs a new latch in the law and a rule for clearing it.
 
 ## Behaviour delta
 
@@ -172,12 +237,17 @@ Under C, while disarmed:
 | Throttle up while disarmed, kill on, throttle down, kill off | Arms | Doesn't arm |
 | `rpc-rc`: `arm` with TX off, no frame yet, or kill on | Arms (kill on: disarmed again in the same tick) | Refused, event 24 |
 | `rpc-rc`: `arm` with the stick up | Engines go to the stick | Refused, event 18 |
-| Disarmed, Stabilized or AltitudeHold, link good, kill off | Elevons centred | Elevons fly the attitude, engines off |
+| Flight and `rpc-rc`: disarmed, Stabilized, link good, kill off | Elevons centred | Elevons fly the attitude the sticks ask for, engines off; sticks centred = level, **which stalls without thrust** |
+| Same in AltitudeHold | Elevons centred | As Stabilized while disarmed: the sticks command the attitude. Level hold again once armed |
+| `rpc-rc`: `stop` in Stabilized or AltitudeHold | Engines off, elevons centred | Engines off, elevons stay with the pilot; kill switch centres them |
+| Pure RPC, disarmed or after `stop`, any mode | Stabilized/AltitudeHold centred; Manual follows `elevon` | Unchanged |
+| ESC-config boot, Stabilized or AltitudeHold | Elevons centred | Unchanged |
+| Flash save or IMU gap while disarmed in Stabilized or AltitudeHold | Silent | Events 83 / 80 possible (flight, `rpc-rc`) |
 | FM text, disarmed, stick up, gesture waiting for low | `WAIT H` / `NOHOME` / `WAIT` | `LOWTHR` |
 
 OPERATIONS.md: firmware modes table, *Throttle gesture*, *RPC*, *Kill switch*,
-*Failsafe* (the "Restored" row plus a short "engines back in the air" procedure),
-*Flight modes*, event 24. STATE_DIAGRAMS.md: the arming diagram gains the low step, and
+*Failsafe* (the "Restored" row plus the "engines back in the air" procedure above),
+*Flight modes*, `stop` with `rpc-rc`, events 24, 80 and 83. STATE_DIAGRAMS.md: the arming diagram gains the low step, and
 `K → D` and `H → D` really clear.
 
 ## Design
@@ -185,8 +255,9 @@ OPERATIONS.md: firmware modes table, *Throttle gesture*, *RPC*, *Kill switch*,
 - `elle-control/src/arming.rs`: the three-step gesture; `needs_low()` for the FM text;
   a pure `explicit_arm_check(last raw throttle, frame age, kill) -> Result<(), ArmRefusal>`.
 - `elle-control/src/flight_law.rs`: `arming.update` takes the raw channel for `Raw`
-  commands in every mode; `norm.throttle * 2047` goes. For decision 2, the controller
-  is enabled by mode and `core1_healthy`, without `armed`.
+  commands in every mode; `norm.throttle * 2047` goes. For decision 2, `armed` in the
+  controller's condition becomes `armed || (!explicit_arming_only && !locked)`, and
+  AltitudeHold takes the Stabilized setpoints while that holds and it is disarmed.
 - `elle-system/src/system.rs`: `check_failsafe` handles Lost-and-armed.
 - `elle-app/src/flight.rs`, `rpc.rs`: `fc.disarm()` on every killed tick, without the
   `is_armed()` test; the `rpc-rc` `Arm` branch calls the check. `disarm()` also drops
@@ -215,7 +286,7 @@ identical bits. Each change was tried alone against it, on both airframes:
 | F212, conversion removed (recommended) | **Fails** (op 6468): the last ticks arm by gesture from normalized commands, which no firmware does |
 | Low-high-low | Passes, and **proves nothing**: the old copy uses the same `ArmingState`, so both sides change |
 | Second barrier in `check_failsafe` | Passes: the stream never arms with a dead link |
-| Decision 2, B or C | **Fails** (op 4730): first disarmed Stabilized tick |
+| Decision 2, B or C, C also with the pure-RPC and lock exceptions | **Fails** (op 4730): first disarmed Stabilized tick |
 | F202, F242 check | Not covered: that code is in the loops, not in `system.rs` |
 
 So it blocks two intended changes and can't judge the rest. 0007's own plan applies: it
@@ -236,6 +307,7 @@ and would still need deleting.
 - **RPC:** no type or endpoint changes. `arm` still answers "queued"; the result is the
   event and `GetStatus`.
 - **Flash:** none.
+- **Events 80 / 83:** also while disarmed (decision 2); OPERATIONS.md rows.
 - **ULog:** no layout change. `controller` P and D terms are no longer always zero while
   disarmed in Stabilized (decision 2).
 - **CRSF telemetry / LED:** FM text `LOWTHR`, only while disarmed with the kill off, the
@@ -251,10 +323,12 @@ and would still need deleting.
 | Stick or trim never reaches raw 200 | Can't arm in Stabilized, as in Manual today | Found at pre-flight, not in the air: the first arming needs it too. Radio check in the bench rows |
 | Pump past 30 % while pulling up | None: engines are off until armed | Arming still only happens at zero thrust |
 | RC loss during the gesture | Starts again after the restore | By design |
+| Decision 2: **level hold without thrust** | Speed bleeds off, then a stall; the eagle departs when slow | Procedure: nose down first, leave AltitudeHold. Sticks work in AltitudeHold while disarmed. Glide flight before the decision. Residual risk for a pilot who does nothing: worse than today in level flight, better in a bank |
+| Decision 2: re-arm in AltitudeHold | Nose comes up to 0° before there is thrust | Procedure; the throttle is at zero for a moment only |
 | Decision 2: attitude wrong (boot transient, IMU fault) | Surfaces follow it while disarmed | Same as armed Stabilized, engines off; CH6 Manual or kill. Stale attitude falls back to the sticks, as now |
 | Decision 2: elevons move during handling | Pinched finger, startled operator | Kill on or CH6 Manual when handling; a line in OPERATIONS.md |
 | Core 1 stall | Attitude control off, as now | `core1_healthy` still gates it, armed or not |
-| Flash write | None while armed. A pending autotune save runs on the first disarmed tick, in the air too (F199), and freezes the surfaces for its duration | Not caused here, but it now lands while the pilot is gliding on the surfaces: fix F199 before step 3 |
+| Flash write | None while armed. A pending autotune save runs on the first disarmed tick, in the air too (F199), and freezes the surfaces for its duration; then events 83/80 and raw sticks until the next sample | Not caused here, but it now lands while the pilot is gliding on the surfaces: fix F199 before step 3 |
 | Reboot in the air | Disarmed, stick up: full low-high-low instead of one pull | The boot itself takes longer; same procedure. 0009's open question about reboots also applies |
 | Re-arm in the air moves home (F82) | Navigation log only | Unchanged; needed before navigation leaves observation mode |
 
@@ -278,7 +352,13 @@ and would still need deleting.
   positions, event 14. Pure RPC: `arm` as the first frame after silence still arms.
 - Decision 2: disarmed after a loss and restore, bank held: corrections match the armed
   law's P and D, integrators 0, engines 0; centred while the failsafe lasts; sticks
-  when the attitude expires; heading hold inactive.
+  when the attitude expires, with events 83 and 80; heading hold inactive.
+- Decision 2, AltitudeHold: disarmed, the setpoint follows both sticks over the full
+  Stabilized range; armed, 0°/0°.
+- Decision 2, exceptions: `explicit_arming_only`, and arming locked, each disarmed in
+  Stabilized and AltitudeHold with a tilt: elevons centred, controller off. Disarm
+  followed by a step (what `stop` does): centred with `explicit_arming_only`, flying the
+  attitude without.
 - The golden file, reviewed line by line at steps 3 and 4.
 
 **Bench**, props off, one airframe complete and the arming rows on the other:
@@ -295,7 +375,12 @@ and would still need deleting.
 | 6.1 new | `rpc-rc`: `arm`, stick at zero, link good | Arms |
 | 6.1 new | `rpc-rc`: armed at 50 %, `stop`, throttle to zero | Stays disarmed |
 | 6.1 new | Stabilized, disarmed after TX off/on: tilt, then sticks | Elevons correct and follow as in 1.3, engines 0; centred while the TX is off |
+| 6.1 new | Same in AltitudeHold, then with the sticks | Follows the sticks while disarmed; once armed, level hold, sticks ignored |
+| 6.1 new | `rpc-rc`: armed in Stabilized at 20 %, tilted, `stop`; then kill on | Engines stop, event 12, elevons keep correcting the tilt; kill centres them |
 | 6.2, existing | Pure RPC, all rows | Unchanged |
+| 6.2 new | Pure RPC: `mode stabilized`, armed, tilted, `stop`; keep tilting. Same with `disarm`, and in AltitudeHold | Elevons centre and stay centred |
+| 6.11 new | ESC-config boot, Stabilized, tilted (pure RPC and `rpc-rc`) | Elevons stay centred |
+| 6.3 new | `rpc-rc`, disarmed in Stabilized: `savepid`, `level cal clear` | Saved; events 83 / 80 at most once each; elevons back on the attitude at once |
 
 In `rpc-rc` builds a gesture sends no event 10 yet (F219): read `status` there.
 
@@ -330,8 +415,8 @@ stored.
 
 - [ ] `docs/OPERATIONS.md`: sections listed under *Behaviour delta*
 - [ ] `STATE_DIAGRAMS.md`: arming diagram, link state notes
-- [ ] `TEST_PLAN.md`: conventions (line on arming), 1.4, 6.1; with decision 2, 1.3 can
-      run disarmed
+- [ ] `TEST_PLAN.md`: conventions (line on arming), 1.4, 6.1, 6.2, 6.3, 6.11; with decision
+      2, 1.3 can run disarmed in `rpc-rc` and flight builds
 - [ ] `CLAUDE.md`: arming paragraph, controller section, 0007 oracle
 - [ ] `tools/elle-rpc-host/README.md`: `arm` refusals with `rpc-rc`
 - [ ] `docs/changes/0009-attitude-boot-seed.md`: its Stabilized-while-disarmed remarks
