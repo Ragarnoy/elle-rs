@@ -508,10 +508,10 @@ const MATCH_SLACK_US: u64 = 1000 * BATCH_SAMPLES as u64;
 /// `attitude_data` carries the time its sample was read, or in older builds
 /// when it was logged, and the replayed samples' times are estimates, so each
 /// one is matched by value: an exact (pitch, roll, yaw) among the samples of
-/// the preceding [`MATCH_WINDOW_US`], [`MATCH_SLACK_US`] either side. It only counts as mismatched when the replay
-/// holds that whole window synced, with no gap in it or just after it;
-/// otherwise its source sample may be one the replay could not reproduce, and
-/// it is unchecked.
+/// the preceding [`MATCH_WINDOW_US`], [`MATCH_SLACK_US`] either side. It only
+/// counts as mismatched when the replay holds that whole window synced, with
+/// no gap in it or just after it; otherwise its source sample may be one the
+/// replay could not reproduce, and it is unchecked.
 #[must_use]
 pub fn faithfulness(log: &ULog, replay: &Replay) -> Faithfulness {
     let mut out = Faithfulness::default();
