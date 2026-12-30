@@ -258,6 +258,8 @@ async fn run_fc(
 
 struct Rig {
     fc: Shared,
+    /// The fake device: aborting it drops the link, as a power cut does.
+    device: tokio::task::JoinHandle<()>,
     events: tokio::sync::mpsc::Sender<(u8, u16)>,
     client: RunningService<rmcp::RoleClient, ()>,
 }
@@ -266,7 +268,7 @@ async fn rig(opts: Options) -> Rig {
     let (srv, host) = local_setup::<WireError>(64, "error");
     let fc: Shared = Arc::default();
     let (ev_tx, ev_rx) = tokio::sync::mpsc::channel(16);
-    tokio::spawn(run_fc(srv, fc.clone(), ev_rx));
+    let device = tokio::spawn(run_fc(srv, fc.clone(), ev_rx));
     let server = ElleMcp::with_client(opts, host).await.unwrap();
     let (a, b) = tokio::io::duplex(64 * 1024);
     tokio::spawn(async move {
@@ -276,6 +278,7 @@ async fn rig(opts: Options) -> Rig {
     let client = ().serve(b).await.unwrap();
     Rig {
         fc,
+        device,
         events: ev_tx,
         client,
     }
@@ -473,6 +476,45 @@ async fn events_are_buffered_labelled_and_awaited() {
         .await
         .unwrap_err();
     assert!(e.contains("no event"), "{e}");
+}
+
+#[tokio::test]
+async fn a_dropped_link_is_reported_not_waited_out() {
+    let r = rig(motors(60_000)).await;
+    r.call("arm", json!({"props_off_confirmed": true}))
+        .await
+        .unwrap();
+    let started = std::time::Instant::now();
+    let wait_event = json!({"codes": [46], "timeout_s": 20});
+    let wait_for =
+        json!({"what": "status", "field": "failsafe", "op": "eq", "value": 1, "timeout_s": 20});
+    let (e, w, ()) = tokio::join!(
+        r.call("wait_event", wait_event),
+        r.call("wait_for", wait_for),
+        async {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            r.device.abort();
+        }
+    );
+    for e in [e.unwrap_err(), w.unwrap_err()] {
+        assert!(e.contains("link lost"), "{e}");
+    }
+    assert!(started.elapsed() < Duration::from_secs(5));
+
+    let s = r.json("link_status", json!({})).await;
+    assert_eq!(s["connected"], json!(false));
+    assert!(s["error"].as_str().unwrap().contains("link lost"), "{s}");
+    let e = r.call("read", json!({"what": "status"})).await.unwrap_err();
+    assert!(e.contains("link lost"), "{e}");
+
+    // `connect` opens a new link (there is no probe here) instead of keeping the dead one.
+    let e = r
+        .call("connect", json!({"timeout_s": 1}))
+        .await
+        .unwrap_err();
+    assert!(e.contains("could not connect"), "{e}");
+    let s = r.json("link_status", json!({})).await;
+    assert_eq!(s["armed_by_server"], json!(false));
 }
 
 #[tokio::test]

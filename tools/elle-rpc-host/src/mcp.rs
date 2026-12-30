@@ -94,6 +94,18 @@ struct Connected {
     events: JoinHandle<()>,
 }
 
+impl Connected {
+    /// False once the probe or the target went away: the RTT worker stops and
+    /// the client closes, for good.
+    fn alive(&self) -> bool {
+        !self.client.is_closed() && self.link.as_ref().is_none_or(Link::alive)
+    }
+}
+
+/// Said by every tool once the link has dropped.
+const LINK_LOST: &str = "link lost (probe unplugged, or the board reset or lost power): call \
+                         `connect` to reattach";
+
 struct Inner {
     opts: Options,
     started: Instant,
@@ -801,13 +813,11 @@ impl ElleMcp {
     }
 
     async fn client(&self) -> Result<HostClient<WireError>, String> {
-        self.inner
-            .conn
-            .lock()
-            .await
-            .as_ref()
-            .map(|c| c.client.clone())
-            .ok_or_else(|| "not connected: call `connect` first".to_string())
+        match self.inner.conn.lock().await.as_ref() {
+            Some(c) if c.alive() => Ok(c.client.clone()),
+            Some(_) => Err(LINK_LOST.to_string()),
+            None => Err("not connected: call `connect` first".to_string()),
+        }
     }
 
     /// Disarm (if this server armed) and release the probe. Called on exit.
@@ -1046,11 +1056,15 @@ impl ElleMcp {
         description = "Attach to the debug probe and the firmware's RPC link (RPC builds: \
         rpc-control or rpc-control,rpc-rc). Takes up to ~20 s (probe attach, RTT scan, first \
         reply); retries every stage until `timeout_s` (default 30). Returns how long it took. \
-        No-op when already connected. The probe has one owner: the TUI cannot run at the same time."
+        No-op while the link is up; a dropped link is replaced. The probe has one owner: the TUI cannot run at the same time."
     )]
     async fn connect(&self, Parameters(r): Parameters<ConnectReq>) -> ToolResult {
-        if self.inner.conn.lock().await.is_some() {
-            return self.link_status().await;
+        let held = self.inner.conn.lock().await.as_ref().map(Connected::alive);
+        match held {
+            Some(true) => return self.link_status().await,
+            // Its armed timer and ESC backups end with it.
+            Some(false) => self.shutdown().await,
+            None => {}
         }
         // A defmt session (flight build) holds the probe: release it first.
         if let Some(mut d) = self.inner.defmt.lock().await.take() {
@@ -1084,7 +1098,8 @@ impl ElleMcp {
         buffered, whether this server has the engines armed, and what the server allows."
     )]
     async fn link_status(&self) -> ToolResult {
-        let connected = self.inner.conn.lock().await.is_some();
+        let held = self.inner.conn.lock().await.as_ref().map(Connected::alive);
+        let connected = held == Some(true);
         let defmt = self
             .inner
             .defmt
@@ -1102,6 +1117,9 @@ impl ElleMcp {
             "armed_by_server": self.inner.armed.lock().await.is_some(),
             "last_event_seq": self.inner.last_seq(),
         });
+        if held == Some(false) {
+            j["error"] = json!(LINK_LOST);
+        }
         if connected {
             let client = self.client().await?;
             match read_source(&client, Source::Version).await {
@@ -1186,6 +1204,9 @@ impl ElleMcp {
         while Instant::now() < end {
             ticker.tick().await;
             let Ok(v) = read_source(&client, r.what).await else {
+                if client.is_closed() {
+                    return Err(LINK_LOST.to_string());
+                }
                 continue;
             };
             let Some(x) = field(&v, &r.field) else {
@@ -1228,12 +1249,15 @@ impl ElleMcp {
         engaged). By default only events after this call; pass since_seq to include earlier ones."
     )]
     async fn wait_event(&self, Parameters(r): Parameters<WaitEventReq>) -> ToolResult {
-        self.client().await?;
+        let client = self.client().await?;
         let since = r.since_seq.unwrap_or_else(|| self.inner.last_seq());
         let end = Instant::now() + limit_secs(r.timeout_s);
         loop {
             if let Some(e) = self.inner.events_after(since, &r.codes).into_iter().next() {
                 return to_text(&json!(e));
+            }
+            if client.is_closed() {
+                return Err(LINK_LOST.to_string());
             }
             if Instant::now() >= end {
                 return Err(format!(
