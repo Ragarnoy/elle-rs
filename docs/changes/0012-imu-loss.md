@@ -77,7 +77,7 @@ punishes it.
 | Step | Finding | Change | Needs | Gate before the next |
 |------|---------|--------|-------|----------------------|
 | 1 | — | Refuse the **first** arm of a boot without a live IMU; red LED | — | Bench rows 1a–1c |
-| 2 | F181 | Feed the watchdog from the control loop; attitude control ends for good after too much missing attitude; no flash write while Core 1 is silent; `NOATT` flight-mode text | 1 | Bench rows 2a–2h, one normal flight per airframe |
+| 2 | F181 | Feed the watchdog from the control loop; attitude control ends until power-off after too much missing attitude, red LED; no flash write while Core 1 is silent; `NOATT` flight-mode text | 1 | Bench rows 2a–2h, one normal flight per airframe |
 | 3 | F196 | Reject empty and all-zero samples, and count them as missing | 2 | Bench rows 3a–3c, one normal flight |
 | 4 | F197 | INT1 timeout and in-place re-initialisation | 3; resume limit settled (open question 3) | Bench rows 4a–4d, one normal flight |
 | 5 | F182 | Boot without an IMU; arming allowed in that state only after a watchdog reset | 1–4 | Bench rows 5a–5e |
@@ -110,6 +110,8 @@ that missed all of it.
 | Power-on, IMU doesn't answer | Endless wait, LED slow blue | Retried; then the loop runs (event 74), LED flashes red, arming refused (75). Arms once the IMU answers | 5 |
 | Watchdog reset in the air, IMU dead | No control | Boots, sticks live, a fresh gesture arms, all modes fly on the sticks | 5 |
 | Watchdog reset in the air, IMU fine | Boots; Stabilized flies on an unseeded attitude, tens of degrees wrong (0009) | Boots; all modes fly on the sticks until power-off (76, `NOATT`) | 5 |
+| Watchdog reset **on the ground**, IMU fine | Boots; normal green LED | The same boot as in the air: arming works, no stabilisation in any mode. LED flashes red while disarmed, `NOATT`. Remedy: power cycle | 5 |
+| On the ground after a flight in which the attitude was withdrawn (76) | — | Same: red flash while disarmed, `NOATT`, power cycle before the next flight | 2 |
 
 Unchanged: the arming gesture, RC failsafe timing and action, kill switch, mode switch,
 gains, trims, and everything while the IMU is healthy.
@@ -185,6 +187,9 @@ the arming diagram and a new IMU state diagram.
     attitude is not trusted. The law, autotune guard and heading hold then behave as with no
     IMU, and no control law changes. The loops' per-tick "stale" event (80) must not fire
     for this case.
+- The red pattern of step 1 also shows while disarmed whenever `attitude_trusted` is false,
+  with a healthy IMU too. Red then always means "Stabilized will not stabilise". There is no
+  other remedy than a power cycle, and OPERATIONS.md says so: never launch on red.
 - The restart that is given up: see option C. Side benefit: an IMU fault in ESC-config
   mode no longer resets the board in the middle of an EEPROM write.
 
@@ -257,7 +262,10 @@ would turn a frozen attitude, which Manual can still fly, into a reset.
   as usual: gyro bias over the first still second and, with 0009, the seed.
 - After a watchdog timeout: arming is allowed, because the alternative is an aircraft
   coming down without engines. `attitude_trusted` starts **false** in that boot even if
-  the IMU is fine: there was no still second for the bias and no seed.
+  the IMU is fine: there was no still second for the bias and no seed. The board can't tell
+  whether that reset happened in the air, so on the ground it is the same: it arms and would
+  be launched without stabilisation. The red flash and `NOATT` are the warning. Only a
+  watchdog **timeout** counts; the ESC-config reboots are forced resets and boot normally.
 - The boot stays the same length when the IMU works.
 
 ### Step 6 (later): attitude control back in flight
@@ -330,7 +338,8 @@ changes on purpose when it arms. Finish 0007 and delete the oracle first (TODO a
   answered only by `imu-fault` builds (Verification). No existing type changes.
 - **Flash:** none.
 - **ULog:** no layout change. `system_status.imu_errors` starts counting.
-- **CRSF / LED:** `NOATT` text; rapid red flash while disarmed without a live IMU.
+- **CRSF / LED:** `NOATT` text; rapid red flash while disarmed without a live IMU, or with an
+  attitude that is not trusted.
 
 ## Flight-safety risks
 
@@ -343,6 +352,7 @@ changes on purpose when it arms. Finish 0007 and delete the oracle first (TODO a
 | Guard blocks a re-arm in the air | No engines | `armed_once`, and no guard at all after a watchdog timeout; host tests for both |
 | **Brown-out** in the air: it looks like a power-on | Guard applies. With a dead IMU too, arming is refused; surfaces are live | Two faults at once; today it ends in no control at all. Open question 1 |
 | Watchdog reset **on the ground**, then an arm without an IMU | Take-off on the sticks | Red LED and `NOATT` stay on; the pilot has to do the gesture past both |
+| Watchdog reset **on the ground** with a healthy IMU, or a second flight after event 76 | Armed and launched in Stabilized with no stabilisation | The same red flash and `NOATT`, not the green LED; OPERATIONS.md: check LED and FM text before each launch; red or `NOATT` means power cycle, not fly. Bench rows 2f, 4c, 5d |
 | `sample_ok` rejects good samples (step 3) | Sticks although the IMU is fine | Only missing, non-finite or exactly-zero data; an `imu-raw-log` capture must show no rejects |
 | Step 4 takes a slow wake for a loss | Needless re-initialisation, a gap of ~60 ms | 3 wakes **and** 10 ms from the first failed one; longest wake seen is 0.9 ms; bench row 4d across flash writes |
 | Attitude resumed after up to 100 ms missing is off by rate × missing time, with no bound on the rate (36° at 360°/s) | Stabilized flies to the wrong angle and holds it until the filter converges | Today there is no limit at all. Limit settled from measured rates before step 4 (open question 3); 0 disables the resume. Manual always works |
@@ -417,7 +427,7 @@ surfaces follow the sticks directly and motors follow the throttle.
 | 2c | 2 | `hang`, then `panic`, armed, 5 min each | As 2a. Each needs a power cycle afterwards |
 | 2d | 2 | During 2c, disarmed: `savepid`, `mag cal clear` | Refused as failed, loop keeps running, no reset |
 | 2e | 2 | `hang0` | Reset within ~0.5 s: the watchdog still works |
-| 2f | 2 | Armed, Stabilized: `silent` for 5 s, then clear; disarm, re-arm | 83, 80, 70, then 71 and 76. The attitude on the radio moves again, surfaces **stay on the sticks**, also after the re-arm; `NOATT` until power-off |
+| 2f | 2 | Armed, Stabilized: `silent` for 5 s, then clear; disarm, re-arm | 83, 80, 70, then 71 and 76. The attitude on the radio moves again, surfaces **stay on the sticks**, also after the re-arm. Red flash while disarmed although the IMU is fine, `NOATT`. A power cycle clears both |
 | 2g | 2 | Armed: `silent` for 60 ms; again after 15 s; then twice within 5 s | Stabilized returns each time until the last, which gives 76 |
 | 2h | 2 | Armed once, disarmed: a mag cal save, both cal clears, 10 times | No 76: a flash pause is not a loss |
 | 3a | 3 | Armed, Stabilized, airframe held banked: `zero` | Sticks within 20 ms, 42 at ≤ 1/s, no deflection held against the bank |
@@ -425,12 +435,12 @@ surfaces follow the sticks directly and motors follow the throttle.
 | 3c | 3 | Armed, Stabilized: `zero2` | 42, then 76 within ~0.3 s; sticks. Before the first arm: arming refused (75), possible again ~10 s after clearing it |
 | 4a | 4 | `int` | Stabilized keeps working; no 72 |
 | 4b | 4 | `reset`, still and then while rotating by hand, 20 times | Once every 15 s: 72, 73, attitude control back each time (with the limit at 100). Record the missing time and the angle error after it. Accel and rates as before |
-| 4c | 4 | `silent` for 2 s, then clear | 72, 73, 76; surfaces stay on the sticks as in 2f |
+| 4c | 4 | `silent` for 2 s, then clear | 72, 73, 76; surfaces on the sticks, red flash and `NOATT` as in 2f |
 | 4d | 4 | As 2h | No 72 and no 76 |
 | 5a | 5 | `boot`, probe reset (must read as a power-on, not a watchdog timeout) | 40, 74, red flash, surfaces follow the sticks, arming refused (75), mag and baro alive |
 | 5b | 5 | Clear it | 73, 46 after a still second, arms, Stabilized works |
 | 5c | 5 | `boot`, then `hang0` while armed | Boots by itself, gesture arms, sticks. Record the time from reset to the first surface response |
-| 5d | 5 | `hang0` while armed, IMU fine | As 5c, with 76: Stabilized selected but on the sticks |
+| 5d | 5 | `hang0` while armed, IMU fine | As 5c, with 76: Stabilized selected but on the sticks. Red flash while disarmed, not green; normal again after a power cycle |
 | 5e | 5 | Normal power-on, 10 times | Boot as long as before, no 74 |
 
 Then on the **flight build**: rows 2a–2b once with a real fault. On a spare board, short SPI0
