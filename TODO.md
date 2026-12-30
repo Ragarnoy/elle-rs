@@ -4,9 +4,10 @@ Open work only — finished work is in git history. Current behaviour is documen
 [`CLAUDE.md`](CLAUDE.md) (developer reference) and
 [`docs/OPERATIONS.md`](docs/OPERATIONS.md) (operator guide).
 
-When proposing new event codes, take a free range: `event.rs` uses 1–9, 10–18, 20–23,
-30–34, 40–49, 50–51, 60–63, 70–71, 80–82, 90–94, 100–103, 110–120, 130–132,
-140–141, 150–158 and 160–163; **170 and up is free**. Flash MapStorage keys 1–3 are taken (PID,
+When proposing new event codes, take one no constant in
+`crates/elle-hardware/src/event.rs` uses: that file is the source, and the compiler
+does not catch a duplicate. The highest today is 178, so **179 and up is free**. Below
+that, 19 is reserved by proposal 0009, and 32, 60 and 82 are retired. Flash MapStorage keys 1–3 are taken (PID,
 mag cal, level cal) and `MAP_KEY_SLOTS = 4`, so a new key means raising it.
 
 ## Pending verification
