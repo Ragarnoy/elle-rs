@@ -761,6 +761,17 @@ const _: () = assert!(AUTOTUNE_OFF_THRESHOLD < AUTOTUNE_PITCH_THRESHOLD);
 const _: () = assert!(ROLL_CH < 16 && PITCH_CH < 16 && THROTTLE_CH < 16 && YAW_CH < 16);
 const _: () = assert!(ATTITUDE_ENABLE_CH < 16 && AUTOTUNE_CH < 16 && KILL_SWITCH_CH < 16);
 const _: () = assert!(HEADING_HOLD_CH < 16);
+const _: () = {
+    let used = 1u16 << ROLL_CH
+        | 1 << PITCH_CH
+        | 1 << THROTTLE_CH
+        | 1 << YAW_CH
+        | 1 << ATTITUDE_ENABLE_CH
+        | 1 << AUTOTUNE_CH
+        | 1 << KILL_SWITCH_CH
+        | 1 << HEADING_HOLD_CH;
+    assert!(used.count_ones() == 8, "two functions share an RC channel");
+};
 
 // Heading-hold gains/limits must be sane and bank angle must not exceed the
 // pilot's own Stabilized-mode authority.
