@@ -379,8 +379,9 @@ async fn init_mag(mag: &mut Mmc5616waAsync<Dev>) -> bool {
     }
 }
 
-/// Find the barometer at 0x77 or 0x76 and configure it (osrs_p x8, osrs_t x1,
-/// IIR coef 3, ODR 50 Hz: datasheet standard resolution).
+/// Find the barometer and configure it (osrs_p x8, osrs_t x1, IIR coef 3, ODR
+/// 50 Hz: datasheet standard resolution). The board straps it to 0x76; 0x77 is
+/// tried after that.
 async fn init_baro(bus: &'static Bus) -> Option<bmp390::Bmp390<Dev>> {
     let config = bmp390::Configuration {
         iir_filter: bmp390::Config {
@@ -389,8 +390,8 @@ async fn init_baro(bus: &'static Bus) -> Option<bmp390::Bmp390<Dev>> {
         ..bmp390::Configuration::default()
     };
     for (addr, addr_str) in [
-        (bmp390::Address::Up, "0x77"),
         (bmp390::Address::Down, "0x76"),
+        (bmp390::Address::Up, "0x77"),
     ] {
         let attempt =
             bmp390::Bmp390::try_new(I2cDevice::new(bus), addr, embassy_time::Delay, &config);
@@ -403,23 +404,17 @@ async fn init_baro(bus: &'static Bus) -> Option<bmp390::Bmp390<Dev>> {
                 return Some(baro);
             }
             Ok(Err(e)) => {
-                crate::elle_event!(
-                    warn,
-                    crate::event::EVT_BARO_INIT_FAILED,
-                    "BMP390: init failed at {}: {}",
-                    addr_str,
-                    Debug2Format(&e)
-                );
+                warn!("BMP390: init failed at {}: {}", addr_str, Debug2Format(&e));
             }
             Err(_) => {
-                crate::elle_event!(
-                    warn,
-                    crate::event::EVT_BARO_INIT_FAILED,
-                    "BMP390: init timed out at {}",
-                    addr_str
-                );
+                warn!("BMP390: init timed out at {}", addr_str);
             }
         }
     }
+    crate::elle_event!(
+        warn,
+        crate::event::EVT_BARO_INIT_FAILED,
+        "BMP390: init failed at both addresses"
+    );
     None
 }
