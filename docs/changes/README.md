@@ -55,6 +55,7 @@ doesn't apply gets "None", not padding.
 | [0007](0007-host-flight-law.md) | Host-buildable flight law | Accepted: implemented on `flight-law`; bench 1.1 (as round-A B4), 1.3, 1.4 passed 2026-11-14 on `round-a`; 1.2 and the `loop_stages` compare due |
 | [0009](0009-attitude-boot-seed.md) | Seed the attitude at boot; refuse arming until settled | Draft: replay passed (19° → 0.7° on LOG_0119); reboot-in-air behaviour to decide |
 | [0010](0010-mag-axis-alignment.md) | Magnetometer axis alignment | Draft, implemented on `mag-axes`: bench 0.1.5 a passed, tilted dip confirms the alignment; b (settled headings) and c (tilted rests, missed its criteria) to redo; dart after its magnet is removed |
+| [0011](0011-arming-gesture.md) | One arming rule, and the sticks after a failsafe | Draft: two decisions for the owner; the low-high-low gesture waits on a timed relight drill |
 
 ## Archived
 
