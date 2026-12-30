@@ -135,7 +135,7 @@ pub(crate) fn log_flight_data(
         );
     }
 
-    // Log barometer at ~2Hz
+    // Log barometer at 5 Hz
     if loop_counter.is_multiple_of(ULOG_BARO_DIVISOR) {
         let baro = BARO.read_cached();
         let _ = logger.log_barometer(

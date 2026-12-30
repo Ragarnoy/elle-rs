@@ -342,7 +342,7 @@ pub const ESC_EEPROM_SIZE: usize = 192;
 pub const ESC_BOOTLOADER_VERSION_OFFSET: usize = 2;
 const _: () = assert!(ESC_BOOTLOADER_VERSION_OFFSET < ESC_EEPROM_SIZE);
 /// After `ESC_REBOOT_DELAY_MS`, how much longer the mode-switch reboot waits
-/// for the SD writer to close the ULog file before resetting anyway.
+/// for the SD writer to close the ULog file before the switch is cancelled (171).
 pub const ESC_REBOOT_SD_WAIT_MS: u64 = 2_000;
 const _: () = assert!(ESC_HOST_STAMP_MS < RC_WARNING_MS);
 const _: () = assert!(ESC_OP_TIMEOUT_MS < ESC_HOST_TIMEOUT_MS);

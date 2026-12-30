@@ -213,7 +213,7 @@ on: [`docs/ATTITUDE.md`](docs/ATTITUDE.md), TEST_PLAN Part 7.
 1. INT1 DATA_RDY wakes the task; it drains the FIFO, fusing every sample in order, up to `IMU_MAX_DRAIN` (32) per wake-up, publishing only the newest attitude (event 45 on multi-sample drains, rate-limited).
 2. Gyro bias (`elle_control::gyro_bias`) is measured over the first still second and subtracted from every sample. `IMU_STATUS.calibrated` means "bias measured".
 3. The offset-corrected mag is turned from the MMC5616WA's axes onto the IMU's (`MAG_AXES_YAW_DEG`: eagle 90°, dart 0° until its gate; proposal 0010; an exact axis swap in `attitude::mag_axes`, inside `mag_to_airframe`). Then the level-cal mount quaternion, then the per-airframe board orientation (`BOARD_YAW_DEG`: eagle 180°, dart 0°; proposal 0003), rotate accel, gyro and (offset-corrected) mag into the airframe frame before the AHRS. The pipeline holds the composed rotation (`mount` = board × level; `set_level_mount`); the stored level cal is the raw-sensor tilt alone.
-4. Madgwick AHRS (uf-ahrs) at 1 kHz, 9-DOF once a mag reading exists; a zero accel or mag vector falls back to fewer sensors, so every sample is integrated; on a mag I2C error `has_mag` is cleared so a stale vector is never fused.
+4. Madgwick AHRS (uf-ahrs) at 1 kHz, 9-DOF once a mag reading exists; a zero accel or mag vector falls back to fewer sensors, so every sample is integrated; on a mag I2C error `MAG_FIELD` is set to `None` so a stale vector is never fused.
 5. **Roll and roll rate are negated** after the quaternion → Euler conversion (this PCB orientation).
 6. Rates published for the PID pass through a 2nd-order Butterworth low-pass (`GYRO_RATE_LPF_HZ` = 30); the AHRS integrates unfiltered gyro.
 
@@ -278,7 +278,7 @@ second boot mode, entered only by a reboot the firmware forces itself:
 
 postcard-RPC over RTT (`elle-system/src/rpc.rs`):
 - Up channel 0: defmt · Up channel 1: RPC TX (COBS) · Down channel 0: RPC RX (COBS). All `NoBlockSkip`: a write that doesn't fit is dropped whole. **Not `BlockIfFull`**, which would spin Core 0 until the watchdog fires once the host stops reading.
-- `RttTx` (async mutex, so encoding never runs with interrupts masked; COBS into a worst-case-sized buffer and **one RTT write per frame, delimiter included**, so a full channel loses whole frames, never glues two together; an oversized message or a dropped frame is `WireTxErrorKind::Other`, non-fatal to the server), `RttRx` (frame reassembly, 100 µs poll; stamps `HOST_LAST_RX_MS`), `ElleWireSpawn` stub (all handlers blocking).
+- `RttTx` (async mutex, so encoding never runs with interrupts masked; COBS into a worst-case-sized buffer and **one RTT write per frame, delimiter included**, so a full channel loses whole frames, never glues two together; an oversized message or a dropped frame is `WireTxErrorKind::Other`, non-fatal to the server), `RttRx` (frame reassembly, 100 µs poll; stamps `HOST_LAST_RX_MS`), `ElleWireSpawn` stub (no spawned handlers: all blocking, the ESC ones async).
 - ICD in `crates/elle-rpc-icd/src/lib.rs` (`endpoints!` / `topics!`); dispatch via `define_dispatch!` in `elle-app/src/rpc_app.rs`; server loop in `elle-app/src/tasks.rs` `rpc_server_task()`.
 
 Endpoints — control: SetThrottle, SetElevons, SetControlMode, SetPidGainsF32 (firmware units; both PID endpoints refuse gains `SavedGains::is_valid` rejects, event 104), SetPidGains (fixed-point, older hosts), SetHeadingHold ·
@@ -338,7 +338,7 @@ logs the pre-filter setpoint; `controller` logs what the PID used and did each t
 (dt, attitude age, filtered setpoint, scaled P/I/D per axis, saturation bits, final
 elevon pulses, and `pwm_counter_us`, the PWM counter at the write: the pulses latch `5000 − pwm_counter_us` µs later); `attitude_data` is stamped with the sample's read time (the IMU's DATA_RDY wake), not the log time; `pid_gains` is written per file and whenever
 `FlightController::gains_version()` changes. `loop_stages` (flight loop only,
-`elle-app/src/stages.rs`) splits the tick into stages with mean/max per ~10 ticks,
+`elle-app/src/stages.rs`) splits the tick into stages with mean/max per 25 ticks (`ULOG_STATUS_DIVISOR`),
 next to the DShot executor's interrupt time (`timing::DSHOT_EXEC_TIME`, recorded in
 the binaries' SWI handler).
 
@@ -369,7 +369,7 @@ the binaries' SWI handler).
 | embassy-dshot 0.5.1 | yes | - | DShot over PIO (own crate). One `BidirDshotProgram` per PIO block; every send is fallible. 0.5.1 adds `command_with_extended_telemetry` (EDT from a stopped motor) and fixes issue #8: every push waits out the previous frame's cycle. |
 | ublox 0.10 (`ubx_proto33`) | yes | - | UBX parsing and CFG-VALSET building |
 | sequential-storage 8.0 | yes | - | Flash MapStorage (profile) and queue (legacy ULog) |
-| embedded-fatfs / sdspi (git `MabezDev/embedded-fatfs` rev `919e569f`) | yes | - | FAT32 on the SD card |
+| embedded-fatfs / sdspi (git `MabezDev/embedded-fatfs` rev `7961cd4e`) | yes | - | FAT32 on the SD card |
 | embedded-hal-bus 0.3 | yes | - | I2C/SPI bus sharing |
 | bmp390 (`drivers/bmp390`) | yes | - | Barometer, local fork patched over crates.io |
 | esc-session · esc-onewire-rp · esc-config-icd · esc-protocol (git `Ragarnoy/esc-config-rs` rev `822a8a4`, branch `elle-integration`) | yes (`esc-config`) | esc-protocol (`std,serde`), esc-config-icd (`use-std`) | AM32 bootloader session, PIO one-wire UART, ESC RPC types, settings decoding and host policy. Switch to a tag once esc-config-rs releases; don't rebase or delete the branch until then. |

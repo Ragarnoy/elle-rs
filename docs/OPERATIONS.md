@@ -334,6 +334,8 @@ dart.
 - Safety abort, event 93, gains restored and setpoint override cleared:
   - timeout (60 s, or 10 s after settling with no oscillation);
   - pitch or roll beyond ±20° (or non-finite) at any point, settling included;
+  - an unusable measurement at the end: the period varied by more than 30 % between
+    cycles, or too few cycles were recorded;
   - the run loses the aircraft: kill switch, disarm (including failsafe), Manual mode or
     Core 1 unhealthy (attitude controller off), or no valid attitude.
 - Success (event 91): the new gains apply **immediately**, and are written to flash
@@ -411,7 +413,7 @@ Flight Review).
 
 Logged at the 200 Hz control rate: attitude and controller internals (PID terms,
 setpoints, saturation, elevon pulses, loop dt); pilot commands and engine telemetry at
-100 Hz; status at 8 Hz; baro and mag at their sensor rates; every GNSS solution (5 Hz); PID gains
+100 Hz; status at 8 Hz; mag at 10 Hz, its read rate; baro at 5 Hz (it is read at 20 Hz); every GNSS solution (5 Hz); PID gains
 once per file and on every change. The navigator (`nav`, 25 Hz, GNSS builds) runs in
 observation mode: it logs what it would bank for a loiter around home and never moves
 a surface (home: see [Home position](#home-position-gnss-builds)). ESC link health (`esc_health`, ~1 Hz) counts DShot telemetry replies, timeouts,

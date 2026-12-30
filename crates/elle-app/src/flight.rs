@@ -299,7 +299,7 @@ pub(crate) async fn run_flight(fc: &mut FlightController<'static>, epoch_ms: u64
 
             stages.record(Stage::Outputs, clock.lap());
 
-            // --- Autotune RC switch logic (CH9, 3-position with debounce) ---
+            // --- Autotune RC switch logic (CH7, 3-position with debounce) ---
             if let PilotCommands::Raw(raw) = commands {
                 let ch9 = raw.channels[elle_config::AUTOTUNE_CH];
                 let current_pos: u8 = if ch9 < elle_config::AUTOTUNE_OFF_THRESHOLD {

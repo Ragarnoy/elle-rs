@@ -11,7 +11,7 @@
 //!
 //! # Why writes are batched
 //!
-//! How a `write_all` reaches the card (embedded-fatfs rev `919e569f`):
+//! How a `write_all` reaches the card (embedded-fatfs rev `7961cd4e`):
 //! `File::write` cuts it at the cluster boundary and hands the rest to the disk
 //! in one call; `BufStream::write` passes it straight to the block device only
 //! if the disk position is on a sector boundary **and** the length is a whole

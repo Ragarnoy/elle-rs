@@ -1,14 +1,14 @@
-//! Encoding PID gains for `SetPidGainsReq`.
+//! Sending PID gains: in firmware units with `SetPidGainsF32Req`, or encoded for
+//! the older `SetPidGainsReq` when the firmware doesn't answer that endpoint.
 //!
-//! Every field is an `i16` fixed-point value. A plain `as i16` cast saturates
+//! Every field of `SetPidGainsReq` is an `i16` fixed-point value. A plain `as i16` cast saturates
 //! silently: the scale field (×10 000) holds at most 3.2767, so `pid … 5 0.5`
 //! sent scale 3.2767, and `savepid` kept it, every term ~35 % weak across
 //! reboots. This encoding refuses, with nothing sent, gains the flash loader
 //! would throw away (`SavedGains::is_valid` in `elle-control/src/autotune.rs`),
 //! a value that doesn't fit its field, and a value its field's step would change
-//! by more than 1 % (a non-zero gain rounding to 0 included). The firmware's own
-//! `PID_SCALE` (5.0) cannot go over RPC until the ICD widens the field: compile
-//! such gains in.
+//! by more than 1 % (a non-zero gain rounding to 0 included). So with firmware that
+//! has only that endpoint, `PID_SCALE` (5.0) cannot go over RPC.
 
 use std::time::Duration;
 

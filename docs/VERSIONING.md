@@ -8,13 +8,14 @@ ICD simply gets no answer.
 The vendored `mmc5616wa` and `sam-m10q` drivers inherit it too; `bmp390` keeps its
 upstream version so the crates.io patch still matches.
 
-The version reaches the outside in three places, with no code to keep in sync:
+The version reaches the outside in four places, with no code to keep in sync:
 
 | Where | What | Source |
 |-------|------|--------|
 | `GetVersion` RPC | major/minor/patch | `CARGO_PKG_VERSION_*`, parsed at compile time (`elle-app/src/rpc_app.rs`) |
 | `GetBuildInfo` RPC | `git describe --always --dirty` | `elle-app/build.rs`: `v0.2.0` on a tag, `v0.2.0-14-gabc1234567` after it |
 | ULog header | `ver_sw` | `CARGO_PKG_VERSION` (`elle-hardware/src/ulog_logger.rs`) |
+| ULog header | `ver_sw_git`: the same `git describe` | `elle-app/build.rs` |
 
 ## Compatibility surfaces
 
