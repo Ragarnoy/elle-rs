@@ -87,7 +87,10 @@ firmware accepts only an ICM-42686-P.
 
 ### What the driver rests on
 
-TDK's datasheet, **DS-000577 rev 1.0**, read register by register on 2026-12-30.
+TDK's datasheet, **DS-000577 rev 1.0**, read register by register on 2026-12-30, and its user
+guide for this chip, **AN-000478 rev 1.0**, which agrees with the driver on everything it covers
+(FIFO set-up order, both sensors in low-noise mode, the filter setting). The guide's own FIFO
+example uses stream mode; see the errata below for why the driver must not.
 
 Confirmed: every register and bit used, little-endian data and FIFO count, the 16-byte frame and
 its header, both scales, the temperature scale, a FIFO count and threshold in frames (section 6 says
@@ -135,16 +138,18 @@ Still open:
 | Item | Known from | If it is wrong |
 |---|---|---|
 | Other errata | Not published | Unknown |
-| Cut-off and delay of the chip's own filter | Not in the datasheet. ArduPilot, from the user guide (AN-000365): 0.96 ms through the gyro path at 3.2 kHz, 0.33 ms with the filter off. With the averaging, about 1.4 ms | More delay than the gains expect; vibration within 30 Hz of 3.2 kHz gets through |
-| Interpolator left on with that filter | PX4's and ArduPilot's setting; Zephyr leaves it off, as the datasheet describes it for an external clock | A little more delay |
+| Cut-off and delay of the chip's own filter | Not in the datasheet or AN-000478. ArduPilot, from the family guide (AN-000365): 0.96 ms through the gyro path at 3.2 kHz, 0.33 ms with the filter off. With the averaging, about 1.4 ms | More delay than the gains expect; vibration within 30 Hz of 3.2 kHz gets through |
+| Interpolator left on with that filter | PX4's and ArduPilot's setting; Zephyr leaves it off, as both TDK documents describe it for an external clock or I3C sync only | A little more delay |
 | −32768 marks an invalid axis | Linux, PX4 and ArduPilot; not in the datasheet | Invalid readings would be used as real ones |
 
 The chip's own oscillator may be 2.25 % off (±1.25 %, and ±1 % over temperature), and the attitude
 integrates a fixed step, so a full turn can be up to 8° out before the accel and mag correct it. The
-rate checks (boot and `elle-replay`) allow 3 %. A 20–40 kHz clock from GPIO4 would remove the
-error; not planned.
+rate checks (boot and `elle-replay`) allow 3 %. A clock from GPIO4 would remove
+the error, and could sample both IMUs at the same instant for 0005. AN-000478 section 7 gives the
+set-up: 32.000 kHz keeps the nominal rates, pin 9 switched to CLKIN, `ACCEL_LP_CLK_SEL` before
+`RTC_MODE`, the interpolator on. Not planned before the first bench runs.
 
-For the board, from the same document: it asks for 0.1 µF at VDDIO (pin 5), and rev B has 10 nF
+For the board, from the datasheet: it asks for 0.1 µF at VDDIO (pin 5), and rev B has 10 nF
 there (C29, C32), with the nearest 0.1 µF 3 mm away. The chip has weak pull-ups on its chip select, of
 no stated value, against the RP2350's pull-down at reset: decision 5 stands. It also has pull-ups on
 pins 7 and 11, which the board ties to ground, and wants them switched off or the pins left open;
@@ -152,7 +157,7 @@ the driver leaves them on, which costs a little current.
 
 **Next:**
 
-1. **The user guide** (AN-000365) for the filter's cut-off and delay.
+1. **The family user guide** (AN-000365) for the filter's cut-off and delay. Not blocking.
 2. **BMP581.** Rev B builds still have the BMP390 driver, which finds nothing (event 44). Publish only a new conversion. An unstarted chip otherwise reads about −2,190 m.
 3. **I2C faults.** Only the failing device drops out, and it is retried, because the module is on
    a cable. Rev A keeps its rule.

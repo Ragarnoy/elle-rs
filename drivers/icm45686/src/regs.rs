@@ -2,7 +2,7 @@
 //!
 //! Checked against TDK's datasheet, DS-000577 rev 1.0; section numbers are its.
 //! TDK doesn't publish the errata (AN-000364); what other drivers cite from them is
-//! in docs/changes/0013-board-rev-b.md. The user guide (AN-000365) has not been read.
+//! in docs/changes/0013-board-rev-b.md. The user guide AN-000478 agrees with this file.
 
 /// Address flag of a read.
 pub const READ: u8 = 0x80;
