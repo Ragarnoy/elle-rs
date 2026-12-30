@@ -1,6 +1,6 @@
 //! A postcard-RPC client over the probe's RTT link.
 //!
-//! [`Link::connect`] attaches to the first debug probe (without halting the
+//! [`Link::connect`] attaches to the debug probe (without halting the
 //! core), starts the RTT worker thread and builds the `HostClient`. Dropping
 //! the link stops the worker and releases the probe.
 

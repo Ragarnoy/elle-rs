@@ -21,6 +21,11 @@ Two modes:
   `level-cal {start|clear|status}`, `esc {mode|enter|exit|connect|show|set|backup|restore|melody|run}`
   (see [ESC configuration](#esc-configuration)).
 
+With one debug probe attached the tool uses it. With several it refuses and lists them
+(the wrong one could arm or flash the other aircraft): name one with
+`--probe VID:PID[:SERIAL]`, in every mode (`elle --probe … direct arm`, or in `args` in
+`.mcp.json`), or with `PROBE_RS_PROBE`, which `cargo run` (probe-rs) reads too.
+
 Arming, calibration, autotune and the event codes shown in the Logs panel are explained
 in [`docs/OPERATIONS.md`](../../docs/OPERATIONS.md).
 

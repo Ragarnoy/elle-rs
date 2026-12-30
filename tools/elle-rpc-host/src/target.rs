@@ -10,9 +10,8 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
+use probe_rs::Session;
 use probe_rs::flashing::{ElfLoader, ElfOptions, download_file};
-use probe_rs::probe::list::Lister;
-use probe_rs::{Permissions, Session};
 use serde::Serialize;
 
 use crate::probe;
@@ -96,17 +95,9 @@ impl Build {
     }
 }
 
-fn open_session() -> Result<Session> {
-    let probes = Lister::new().list_all();
-    let Some(p) = probes.first() else {
-        bail!("No debug probes found");
-    };
-    Ok(p.open()?.attach("RP235x", Permissions::default())?)
-}
-
 /// Write `elf` to the target's flash and reset it.
 pub fn flash(elf: &Path) -> Result<()> {
-    let mut session = open_session()?;
+    let mut session = probe::open_session()?;
     download_file(&mut session, elf, ElfLoader(ElfOptions::default()))
         .with_context(|| format!("flashing {}", elf.display()))?;
     session.core(0)?.reset()?;
@@ -115,7 +106,7 @@ pub fn flash(elf: &Path) -> Result<()> {
 
 /// Reset the target (the firmware reboots; the probe is released afterwards).
 pub fn reset() -> Result<()> {
-    open_session()?.core(0)?.reset()?;
+    probe::open_session()?.core(0)?.reset()?;
     Ok(())
 }
 
