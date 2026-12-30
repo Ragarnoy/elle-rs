@@ -4,9 +4,9 @@
 //! The aircraft is a point with an attitude, flying at constant airspeed along
 //! its nose (no angle of attack or sideslip) in a constant wind: coordinated
 //! turns, pull-ups and straight flight. Its motion is integrated in NED /
-//! forward-right-down (FRD) at 1 kHz in `f64`; the sensors read exactly the
-//! body rates and specific force of that motion, plus noise, vibration and a
-//! residual gyro bias, quantised to the ICM-42686's 20-bit integers.
+//! forward-right-down (FRD) at the IMU's sample rate in `f64`; the sensors read
+//! exactly the body rates and specific force of that motion, plus noise,
+//! vibration and a residual gyro bias, quantised to the IMU's 20-bit integers.
 //!
 //! The filter frame differs from FRD. From the firmware's verified conventions
 //! (pitch positive nose up, roll positive right wing down after the pipeline
@@ -28,13 +28,13 @@ use elle_ulog::{
 use embassy_time::Instant;
 use nalgebra::{Matrix3, Rotation3, UnitQuaternion, Vector3};
 
+use crate::rate::SampleRate;
 use crate::ulog::ULog;
 
 /// `sys_name` of a simulated log.
 const SYS_NAME: &str = "ELLE-SIM";
 /// Standard gravity, m/s².
 pub const G: f64 = 9.806_65;
-const DT: f64 = 1e-3;
 
 /// FRD body axes → the filter's body axes (forward −x, right +y, up +z).
 pub const FRD_TO_FILTER: Matrix3<f64> = Matrix3::new(-1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, -1.0);
@@ -64,6 +64,8 @@ pub const ROLL_RATE_DPS: f64 = 45.0;
 /// Everything about the simulated aircraft and sensors.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Config {
+    /// The simulated board's IMU sample rate.
+    pub rate: SampleRate,
     pub airspeed_ms: f64,
     /// Wind, m/s, NED (the direction it blows towards).
     pub wind_ned: Vector3<f64>,
@@ -92,6 +94,7 @@ pub struct Config {
 impl Default for Config {
     fn default() -> Self {
         Self {
+            rate: SampleRate::Hz1000,
             airspeed_ms: 15.0,
             wind_ned: Vector3::zeros(),
             start_heading_deg: 0.0,
@@ -310,6 +313,10 @@ const HOME_LON_E7: i32 = 23_522_000;
 /// sample), started from the true attitude with the true mount (identity) and
 /// zero bias: the residual gyro bias is what the boot estimate would miss.
 pub fn fly(cfg: &Config, profile: &[Segment]) -> Result<Flight> {
+    let period_us = cfg.rate.period_us();
+    let dt = period_us as f64 / 1e6;
+    // Samples in `us`.
+    let every = |us: u64| (us / period_us) as u32;
     let mut log = Log::new()?;
     let mut rng = Rng(cfg.seed.max(1));
     let mut s = State {
@@ -318,7 +325,7 @@ pub fn fly(cfg: &Config, profile: &[Segment]) -> Result<Flight> {
         bank: 0.0,
         pos_ned: Vector3::zeros(),
     };
-    let mut pipeline = AttitudePipeline::with_modes(cfg.turn_comp, cfg.gate_g);
+    let mut pipeline = AttitudePipeline::with_period(cfg.turn_comp, cfg.gate_g, period_us);
     let q0 = filter_quat(&s.rotation()).cast::<f32>();
     pipeline.set_quat(q0);
     let mut rec = Recorder::new();
@@ -337,12 +344,12 @@ pub fn fly(cfg: &Config, profile: &[Segment]) -> Result<Flight> {
             | Segment::PullUp { secs, .. }
             | Segment::Drive { secs, .. } => secs,
         };
-        let n = (secs / DT).round() as u32;
+        let n = (secs / dt).round() as u32;
         for k in 0..n {
-            let t_seg = f64::from(k) * DT;
+            let t_seg = f64::from(k) * dt;
             // Commanded rates for this segment.
             let (bank_rate, pitch_rate) = match *seg {
-                Segment::Straight { .. } => ((-s.bank / DT).clamp(-roll_rate, roll_rate), 0.0),
+                Segment::Straight { .. } => ((-s.bank / dt).clamp(-roll_rate, roll_rate), 0.0),
                 Segment::Turn { bank_deg, .. } => {
                     let roll_out_at = secs - bank_deg.to_radians().abs() / roll_rate;
                     let target = if t_seg < roll_out_at {
@@ -350,14 +357,14 @@ pub fn fly(cfg: &Config, profile: &[Segment]) -> Result<Flight> {
                     } else {
                         0.0
                     };
-                    (((target - s.bank) / DT).clamp(-roll_rate, roll_rate), 0.0)
+                    (((target - s.bank) / dt).clamp(-roll_rate, roll_rate), 0.0)
                 }
                 Segment::PullUp { pitch_deg, .. } => {
                     // Pitch follows (1 − cos) up and back down: rate is a sine.
                     let w = 2.0 * PI / secs;
                     (0.0, pitch_deg.to_radians() / 2.0 * w * (w * t_seg).sin())
                 }
-                Segment::Drive { .. } => ((-s.bank / DT).clamp(-roll_rate, roll_rate), 0.0),
+                Segment::Drive { .. } => ((-s.bank / dt).clamp(-roll_rate, roll_rate), 0.0),
             };
             let heading_rate = match *seg {
                 // A vehicle turns flat.
@@ -376,8 +383,8 @@ pub fn fly(cfg: &Config, profile: &[Segment]) -> Result<Flight> {
             let f_frd = r.inverse() * (a_ned - Vector3::new(0.0, 0.0, G));
             let v_ned = r * v_body + cfg.wind_ned;
 
-            let t = f64::from(i) * DT;
-            let t_us = 100_000 + u64::from(i) * 1000;
+            let t = f64::from(i) * dt;
+            let t_us = 100_000 + u64::from(i) * period_us;
 
             // Sensors in the filter frame, with errors, quantised like the IMU.
             let vib = cfg.vibration * (2.0 * PI * cfg.vibration_hz * t).sin();
@@ -399,7 +406,7 @@ pub fn fly(cfg: &Config, profile: &[Segment]) -> Result<Flight> {
             );
 
             // Mag at 10 Hz, held between readings (as MAG_FIELD is).
-            if i.is_multiple_of(100) {
+            if i.is_multiple_of(every(100_000)) {
                 let m = FRD_TO_FILTER * (r.inverse() * cfg.mag_ned);
                 mag_fed = Some(pipeline.mag_to_airframe(m.cast::<f32>()));
             }
@@ -423,7 +430,7 @@ pub fn fly(cfg: &Config, profile: &[Segment]) -> Result<Flight> {
                 |x| records.push(x),
             );
             records.into_iter().for_each(|x| log.record(x));
-            if i.is_multiple_of(5) {
+            if i.is_multiple_of(every(5_000)) {
                 let _ = log.w.write_attitude(
                     log.att,
                     &AttitudeMessage::new(
@@ -440,7 +447,7 @@ pub fn fly(cfg: &Config, profile: &[Segment]) -> Result<Flight> {
             }
 
             // GNSS: sample every 200 ms, report after the latency.
-            if i.is_multiple_of(200) {
+            if i.is_multiple_of(every(200_000)) {
                 let noisy = v_ned + Vector3::from_fn(|_, _| cfg.gnss_vel_noise * rng.gauss());
                 let report_us = t_us + (cfg.gnss_latency_s * 1e6) as u64;
                 gnss_queue.push((report_us, s.pos_ned, noisy));
@@ -492,10 +499,10 @@ pub fn fly(cfg: &Config, profile: &[Segment]) -> Result<Flight> {
             });
 
             // Advance the airframe.
-            s.bank += bank_rate * DT;
-            s.pitch += pitch_rate * DT;
-            s.heading += heading_rate * DT;
-            s.pos_ned += v_ned * DT;
+            s.bank += bank_rate * dt;
+            s.pitch += pitch_rate * dt;
+            s.heading += heading_rate * dt;
+            s.pos_ned += v_ned * dt;
             i += 1;
         }
     }

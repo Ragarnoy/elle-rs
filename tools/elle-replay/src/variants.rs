@@ -13,8 +13,8 @@ use elle_control::attitude::{AccelGate, Aid, TurnComp};
 use nalgebra::{UnitQuaternion, Vector3};
 use uf_ahrs::{Ahrs, Madgwick, MadgwickParams, Mahony, MahonyParams, Vqf, VqfParams};
 
-/// IMU sample period.
-const DT: Duration = Duration::from_micros(elle_config::AHRS_SAMPLE_PERIOD_US);
+use crate::rate::SampleRate;
+
 /// VQF's mag rate: new mag readings arrive at ~10 Hz.
 const MAG_PERIOD: Duration = Duration::from_millis(100);
 
@@ -101,13 +101,14 @@ enum Filter {
 }
 
 impl Filter {
-    fn new(kind: Kind) -> Self {
+    fn new(kind: Kind, rate: SampleRate) -> Self {
+        let dt = Duration::from_micros(rate.period_us());
         match kind {
-            Kind::Madgwick { beta } => Self::Madgwick(Madgwick::new(DT, MadgwickParams { beta })),
-            Kind::Mahony => Self::Mahony(Mahony::new(DT, MahonyParams::default())),
+            Kind::Madgwick { beta } => Self::Madgwick(Madgwick::new(dt, MadgwickParams { beta })),
+            Kind::Mahony => Self::Mahony(Mahony::new(dt, MahonyParams::default())),
             Kind::Vqf => Self::Vqf(Box::new(Vqf::new_with_sensor_rates(
-                DT,
-                DT,
+                dt,
+                dt,
                 MAG_PERIOD,
                 VqfParams::default(),
             ))),
@@ -166,6 +167,7 @@ pub fn reseat_heading(
 /// One variant running alongside the replay.
 pub struct Running {
     pub spec: Spec,
+    rate: SampleRate,
     filter: Filter,
     gate: AccelGate,
     turn: TurnComp,
@@ -176,25 +178,29 @@ pub struct Running {
 }
 
 impl Running {
+    /// `rate`: how often [`Self::step`] is called.
     #[must_use]
-    pub fn new(spec: Spec) -> Self {
+    pub fn new(spec: Spec, rate: SampleRate) -> Self {
+        let period_us = rate.period_us();
         Self {
-            filter: Filter::new(spec.kind),
-            gate: AccelGate::new(spec.gate_g).smooth(spec.smooth),
-            turn: TurnComp::new(),
-            earth_weight: TurnComp::new(),
+            filter: Filter::new(spec.kind, rate),
+            gate: AccelGate::with_period(spec.gate_g, period_us).smooth(spec.smooth),
+            turn: TurnComp::with_period(period_us),
+            earth_weight: TurnComp::with_period(period_us),
             spec,
+            rate,
             gated: 0,
         }
     }
 
     /// Restart from the firmware's state (at a (re)synchronisation).
     pub fn seed(&mut self, q: UnitQuaternion<f32>) {
-        self.filter = Filter::new(self.spec.kind);
+        let period_us = self.rate.period_us();
+        self.filter = Filter::new(self.spec.kind, self.rate);
         self.set_orientation(q);
-        self.gate = AccelGate::new(self.spec.gate_g).smooth(self.spec.smooth);
-        self.turn = TurnComp::new();
-        self.earth_weight = TurnComp::new();
+        self.gate = AccelGate::with_period(self.spec.gate_g, period_us).smooth(self.spec.smooth);
+        self.turn = TurnComp::with_period(period_us);
+        self.earth_weight = TurnComp::with_period(period_us);
     }
 
     /// Turn the current attitude so `new_mag` lies where `old_mag` did

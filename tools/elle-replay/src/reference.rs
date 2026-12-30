@@ -55,8 +55,6 @@ pub enum Select {
 /// corner, Hz, so motor vibration does not hide a steady stretch.
 const STILL_LPF_HZ: f32 = 2.0;
 
-const DT: f32 = elle_config::AHRS_SAMPLE_PERIOD_US as f32 / 1_000_000.0;
-
 /// Filter-frame roll and pitch of the gravity direction in a (low-passed)
 /// accel: level reads (0, 0, +g), so roll = atan2(y, z), pitch = atan2(−x, …).
 fn tilt_of(acc: &Vector3<f32>) -> (f32, f32) {
@@ -69,10 +67,10 @@ fn angles_of(q: &UnitQuaternion<f32>) -> [f32; 3] {
     [pitch, -roll, yaw]
 }
 
-/// Weight of a new sample in the [`STILL_LPF_HZ`] low-pass.
-fn lpf_alpha() -> f32 {
+/// Weight of a new sample, `dt` s after the last, in the [`STILL_LPF_HZ`] low-pass.
+fn lpf_alpha(dt: f32) -> f32 {
     let rc = 1.0 / (2.0 * core::f32::consts::PI * STILL_LPF_HZ);
-    DT / (rc + DT)
+    dt / (rc + dt)
 }
 
 /// How much of the turning the reference covers, in samples: `(turning,
@@ -81,7 +79,7 @@ fn lpf_alpha() -> f32 {
 /// misses would not show). Every recorded sample counts, synced or not.
 #[must_use]
 pub fn turn_coverage(replay: &Replay, reference: &[Option<[f32; 3]>]) -> (u64, u64) {
-    let alpha = lpf_alpha();
+    let alpha = lpf_alpha(replay.rate.dt_s());
     let mut rate = 0.0;
     let (mut turning, mut covered) = (0, 0);
     for (inp, r) in replay.inputs.iter().zip(reference) {
@@ -98,10 +96,11 @@ pub fn turn_coverage(replay: &Replay, reference: &[Option<[f32; 3]>]) -> (u64, u
 /// established: before the first anchor, after a gap, too long after one).
 #[must_use]
 pub fn build(replay: &Replay) -> Vec<Option<[f32; 3]>> {
-    let anchor_n = (ANCHOR_S / DT) as usize;
-    let guard_n = (ANCHOR_GUARD_S / DT) as usize;
-    let max_n = (MAX_PROPAGATION_S / DT) as u32;
-    let alpha = lpf_alpha();
+    let dt = replay.rate.dt_s();
+    let anchor_n = (ANCHOR_S / dt) as usize;
+    let guard_n = (ANCHOR_GUARD_S / dt) as usize;
+    let max_n = (MAX_PROPAGATION_S / dt) as u32;
+    let alpha = lpf_alpha(dt);
 
     // Pass 1: per sample, straight and level (on low-passed gyro and accel),
     // and the tilt of the low-passed accel.
@@ -163,7 +162,7 @@ pub fn build(replay: &Replay) -> Vec<Option<[f32; 3]>> {
             if let (Some(start), Some(r)) = (run_start, q.as_ref())
                 && since_anchor > 0
             {
-                let prop = *r * UnitQuaternion::from_scaled_axis(inp.gyro * DT);
+                let prop = *r * UnitQuaternion::from_scaled_axis(inp.gyro * dt);
                 let (end, fix) = (angles_of(&prop), angles_of(&anchored));
                 let d = [fix[0] - end[0], fix[1] - end[1]];
                 let len = (out.len() - start) as f32;
@@ -179,7 +178,7 @@ pub fn build(replay: &Replay) -> Vec<Option<[f32; 3]>> {
             since_anchor = 0;
             run_start = Some(out.len());
         } else if let Some(r) = q.as_mut() {
-            *r *= UnitQuaternion::from_scaled_axis(inp.gyro * DT);
+            *r *= UnitQuaternion::from_scaled_axis(inp.gyro * dt);
             since_anchor += 1;
             if since_anchor > max_n {
                 q = None;

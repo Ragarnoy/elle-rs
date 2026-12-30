@@ -26,12 +26,12 @@ pub const GYRO_SCALE: f32 =
 /// Accel scale, m/s² per LSB (ICM-42686 at ±32 g), as the driver computes it.
 pub const ACCEL_SCALE: f32 = 9.806_65 * elle_config::IMU_ACCEL_FULL_SCALE_G / FULL_1SIDE_RANGE;
 
-/// Samples per [`Batch`]: 100 batches a second at 1 kHz.
+/// Samples per [`Batch`]: 100 batches a second at 1 kHz, 80 at 800 Hz.
 pub const BATCH_SAMPLES: usize = 10;
 /// Bytes per sample: gyro x/y/z then accel x/y/z, 24-bit little-endian each.
 pub const SAMPLE_BYTES: usize = 18;
 /// A [`Ctx`] at least this often (samples), so a replay can start or resume
-/// within a second of any point in a log.
+/// within a second (1.25 s at 800 Hz) of any point in a log.
 pub const CTX_INTERVAL: u32 = 1000;
 
 /// The integer the driver scaled into `value`.
@@ -294,8 +294,12 @@ impl Recorder {
 /// stopped or froze). From a context on, the angles equal the firmware's
 /// exactly; the filtered rates converge within tens of ms (their filter
 /// history is not recorded).
+///
+/// The records do not say the sample period, only their times: the caller tells
+/// it ([`Self::with_period`]). With the wrong one the angles differ from the
+/// firmware's.
 pub struct Replayer {
-    pipeline: crate::attitude::AttitudePipeline,
+    pipeline: AttitudePipeline,
     mag: Option<Vector3<f32>>,
     /// First sample `mag` is known to apply to; `None` after a gap.
     mag_from: Option<u32>,
@@ -310,10 +314,26 @@ impl Default for Replayer {
 }
 
 impl Replayer {
+    /// For a recording at this build's own rate (`AHRS_SAMPLE_PERIOD_US`).
     #[must_use]
     pub fn new() -> Self {
+        Self::with_pipeline(AttitudePipeline::new())
+    }
+
+    /// For a recording with samples `period_us` apart.
+    #[cfg(not(target_os = "none"))]
+    #[must_use]
+    pub fn with_period(period_us: u64) -> Self {
+        Self::with_pipeline(AttitudePipeline::with_period(
+            elle_config::AHRS_TURN_COMP,
+            elle_config::AHRS_ACCEL_GATE_G,
+            period_us,
+        ))
+    }
+
+    const fn with_pipeline(pipeline: AttitudePipeline) -> Self {
         Self {
-            pipeline: AttitudePipeline::new(),
+            pipeline,
             mag: None,
             mag_from: None,
             next: None,
@@ -338,7 +358,7 @@ impl Replayer {
         if self.pipeline.mode() != mode || self.pipeline.gate_g() != gate {
             // Keep the GNSS fixes seen so far; they are not in the context.
             let aid = self.pipeline.gnss_aid();
-            self.pipeline = AttitudePipeline::with_modes(mode, gate);
+            self.pipeline = self.pipeline.reconfigured(mode, gate);
             self.pipeline.set_gnss_aid(aid);
         }
         self.pipeline.set_quat(q(c.quat));

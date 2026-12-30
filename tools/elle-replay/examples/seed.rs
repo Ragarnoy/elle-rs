@@ -12,13 +12,14 @@
 
 use anyhow::{Context, Result, bail};
 use elle_control::attitude::{angles, seed};
+use elle_replay::rate::SampleRate;
 use elle_replay::ulog::ULog;
 use elle_replay::variants::{Running, default_specs};
 use nalgebra::UnitQuaternion;
 
 /// The firmware's filter as a replay variant, started at `q`.
-fn filter(q: UnitQuaternion<f32>) -> Running {
-    let mut r = Running::new(default_specs().swap_remove(0));
+fn filter(q: UnitQuaternion<f32>, rate: SampleRate) -> Running {
+    let mut r = Running::new(default_specs().swap_remove(0), rate);
     r.seed(q);
     r
 }
@@ -48,7 +49,10 @@ fn main() -> Result<()> {
     let inp0 = &rp.inputs[k0];
     let mag0 = inp0.mag.context("no mag at the first synced sample")?;
     let q_seed = seed(&inp0.accel, &mag0).context("seed failed")?;
-    let mut runs = [filter(UnitQuaternion::identity()), filter(q_seed)];
+    let mut runs = [
+        filter(UnitQuaternion::identity(), rp.rate),
+        filter(q_seed, rp.rate),
+    ];
 
     let t0 = rp.samples[k0].t_us;
     let n = rp.samples.len();
@@ -108,7 +112,7 @@ fn main() -> Result<()> {
         }
         let t = s.t_us - t0;
         if std::env::var_os("SEED_TRACE").is_some()
-            && t % 5_000_000 < 1_000
+            && t % 5_000_000 < rp.rate.period_us()
             && let Some(m) = inp.mag
             && let Some(q) = seed(&inp.accel, &m)
         {

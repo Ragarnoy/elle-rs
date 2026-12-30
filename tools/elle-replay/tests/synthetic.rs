@@ -4,8 +4,9 @@
 //!
 //!   cargo test -p elle-replay --target x86_64-unknown-linux-gnu
 
-use elle_control::attitude::AttitudePipeline;
+use elle_control::attitude::{AhrsTurnComp, AttitudePipeline};
 use elle_control::imu_raw::{ACCEL_SCALE, Before, GYRO_SCALE, Record, Recorder, decode, encode};
+use elle_replay::rate::{self, SampleRate};
 use elle_replay::ulog::ULog;
 use elle_ulog::{AttitudeMessage, ImuRawCtxMessage, ImuRawMagMessage, ImuRawMessage, ULogWriter};
 use embassy_time::Instant;
@@ -15,7 +16,7 @@ const SAMPLES: u32 = 6000;
 /// Batches starting in here are lost (a full queue, say).
 const GAP: std::ops::Range<u32> = 2210..3090;
 /// The control loop logs the newest attitude every 5 ms, ~2 ms after it was sampled.
-const LOG_EVERY: u32 = 5;
+const LOG_EVERY_US: u64 = 5_000;
 const LOG_DELAY_US: u64 = 2_000;
 /// Reading and fusing one sample of a FIFO backlog.
 const READ_US: u64 = 80;
@@ -55,6 +56,8 @@ struct Opts {
     /// Core 1 stalls from this sample on, for this many: they wait in the FIFO
     /// and are read back to back in one wake.
     backlog: std::ops::Range<u32>,
+    /// What the MCU's clock sees between two samples, if not the nominal period.
+    clock_period_us: Option<u64>,
 }
 
 impl Default for Opts {
@@ -65,6 +68,7 @@ impl Default for Opts {
             mag: |i| (!(2500..3500).contains(&i)).then(|| Vector3::new(0.2, 0.05, -0.4)),
             lost: |r| matches!(r, Record::Batch(b) if GAP.contains(&b.first_index)),
             backlog: 0..0,
+            clock_period_us: None,
         }
     }
 }
@@ -76,7 +80,14 @@ fn fly(corrupt_one: bool) -> Flown {
     })
 }
 
+/// On rev A, at 1000 Hz.
 fn fly_with(opts: &Opts) -> Flown {
+    fly_at(1000, opts)
+}
+
+/// By a firmware that samples every `period_us`.
+fn fly_at(period_us: u64, opts: &Opts) -> Flown {
+    let clock_us = opts.clock_period_us.unwrap_or(period_us);
     let mut w = ULogWriter::new();
     let mut out = Vec::new();
     let mut flush = |w: &mut ULogWriter| {
@@ -92,7 +103,7 @@ fn fly_with(opts: &Opts) -> Flown {
     let ctx_id = w.add_subscription(ImuRawCtxMessage::NAME).unwrap();
     flush(&mut w);
 
-    let mut p = AttitudePipeline::new();
+    let mut p = AttitudePipeline::with_period(AhrsTurnComp::Off, None, period_us);
     let mut rec = Recorder::new();
     let mut logged = Vec::new();
     let mut read_us = 0;
@@ -114,7 +125,7 @@ fn fly_with(opts: &Opts) -> Flown {
         // When the task woke for the sample, and when it had read it.
         let backlog = opts.backlog.contains(&i);
         let wake = if backlog { opts.backlog.end - 1 } else { i };
-        let wake_us = 100_000 + u64::from(wake) * 1000;
+        let wake_us = 100_000 + u64::from(wake) * clock_us;
         let t_us = if opts.backlog.is_empty() {
             wake_us
         } else {
@@ -173,7 +184,7 @@ fn fly_with(opts: &Opts) -> Flown {
         }
         // Only a wake's last sample is published.
         let published = !backlog || i == wake;
-        if published && (i % LOG_EVERY == 0 || backlog) {
+        if published && (u64::from(i).is_multiple_of(LOG_EVERY_US / period_us) || backlog) {
             let roll = if opts.corrupt_one && i == 5000 {
                 att.roll + 1e-6
             } else {
@@ -407,4 +418,83 @@ fn a_repeated_mag_record_is_no_new_reading() {
     assert_eq!(without.coverage.mag_changes, changes);
     // VQF only takes new readings, so it runs the same on both.
     assert!(with.tracks[0].angles == without.tracks[0].angles);
+}
+
+#[test]
+fn an_800_hz_log_replays_exactly_at_its_own_rate_only() {
+    let flown = fly_at(1250, &Opts::default());
+    let log = ULog::parse(&flown.ulog).unwrap();
+    assert_eq!(rate::detect(&log).unwrap().rate, SampleRate::Hz800);
+    let replay = elle_replay::replay(&log).unwrap();
+    assert_eq!(replay.rate, SampleRate::Hz800);
+    let resume = 4000;
+    let synced = |i: &u32| *i < GAP.start.div_ceil(10) * 10 || *i >= resume;
+    let expect = flown.logged.iter().filter(|i| synced(i)).count() as u64;
+    let f = elle_replay::faithfulness(&log, &replay);
+    assert_eq!((f.exact, f.mismatched), (expect, 0), "{f:?}");
+    assert!(f.ok());
+
+    // Integrated as 1 ms samples it is another attitude.
+    let wrong = elle_replay::replay_at(&log, &[], SampleRate::Hz1000).unwrap();
+    let f = elle_replay::faithfulness(&log, &wrong);
+    assert!(!f.ok() && f.mismatched > expect / 2, "{f:?}");
+}
+
+#[test]
+fn a_fifo_backlog_at_800_hz_is_no_mismatch() {
+    for n in [8, 15, elle_config::IMU_MAX_DRAIN] {
+        for start in 1200..1210 {
+            let flown = fly_at(
+                1250,
+                &Opts {
+                    backlog: start..start + n,
+                    lost: |_| false,
+                    ..Opts::default()
+                },
+            );
+            let log = ULog::parse(&flown.ulog).unwrap();
+            let replay = elle_replay::replay(&log).unwrap();
+            assert_eq!(replay.rate, SampleRate::Hz800);
+            let f = elle_replay::faithfulness(&log, &replay);
+            assert_eq!(f.mismatched, 0, "{n} from {start}: {f:?}");
+            assert!(f.exact >= flown.logged.len() as u64 - 2, "{f:?}");
+        }
+    }
+}
+
+#[test]
+fn a_1000_hz_log_with_gaps_is_still_1000_hz() {
+    // Short and long gaps, most of the log lost.
+    let flown = fly_with(&Opts {
+        lost: |r| matches!(r, Record::Batch(b) if b.first_index % 700 > 200),
+        ..Opts::default()
+    });
+    let log = ULog::parse(&flown.ulog).unwrap();
+    let d = rate::detect(&log).unwrap();
+    assert_eq!(d.rate, SampleRate::Hz1000);
+    assert!((d.measured_period_us - 1000.0).abs() < 1.0, "{d:?}");
+    let replay = elle_replay::replay(&log).unwrap();
+    assert!(replay.coverage.gaps > 5);
+    assert!(elle_replay::faithfulness(&log, &replay).ok());
+}
+
+#[test]
+fn a_rate_no_board_uses_is_refused() {
+    let detect = |clock_us| {
+        let flown = fly_with(&Opts {
+            clock_period_us: Some(clock_us),
+            ..Opts::default()
+        });
+        let log = ULog::parse(&flown.ulog).unwrap();
+        elle_replay::replay(&log).map(|r| r.rate)
+    };
+    // The IMU's oscillator is 1.5 % off: the firmware integrates 1000 µs anyway.
+    assert_eq!(detect(1015).unwrap(), SampleRate::Hz1000);
+    for clock_us in [500, 1100, 2000] {
+        let e = detect(clock_us).unwrap_err().to_string();
+        assert!(
+            e.contains("unknown IMU sample rate") && e.contains(&format!("{clock_us}.0 µs")),
+            "{e}"
+        );
+    }
 }

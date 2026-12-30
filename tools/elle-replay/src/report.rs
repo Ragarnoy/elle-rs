@@ -4,6 +4,7 @@
 use anyhow::Result;
 use serde::Serialize;
 
+use crate::rate::{self, Detected, SampleRate};
 use crate::reference::{self, Score, Select};
 use crate::sim::Truth;
 use crate::ulog::ULog;
@@ -34,6 +35,26 @@ impl Default for Options {
     }
 }
 
+/// The sample rate the log was recorded and replayed at (`rate`).
+#[derive(Clone, Debug, Serialize)]
+pub struct RateReport {
+    pub hz: u32,
+    /// The nominal period, which the replay integrates with, µs.
+    pub period_us: u64,
+    /// The period the log's sample times give, µs.
+    pub measured_period_us: f64,
+}
+
+impl From<&Detected> for RateReport {
+    fn from(d: &Detected) -> Self {
+        Self {
+            hz: d.rate.hz(),
+            period_us: d.rate.period_us(),
+            measured_period_us: d.measured_period_us,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Serialize)]
 pub struct CoverageReport {
     pub samples: u64,
@@ -49,11 +70,11 @@ pub struct CoverageReport {
     pub dropout_breaks: u64,
 }
 
-impl From<&Coverage> for CoverageReport {
-    fn from(c: &Coverage) -> Self {
+impl CoverageReport {
+    fn new(c: &Coverage, rate: SampleRate) -> Self {
         Self {
             samples: c.samples,
-            seconds: c.samples as f64 / 1000.0,
+            seconds: rate.seconds(c.samples),
             synced: c.synced,
             synced_pct: 100.0 * c.synced as f64 / c.samples.max(1) as f64,
             gaps: c.gaps,
@@ -159,6 +180,7 @@ pub struct Report {
     pub truncated: bool,
     /// Damaged stretches skipped inside the file, each handled as a dropout.
     pub damaged: usize,
+    pub sample_rate: RateReport,
     pub coverage: CoverageReport,
     pub faithfulness: FaithfulnessReport,
     pub comparison: Option<Comparison>,
@@ -204,7 +226,8 @@ pub fn analyse(
     if let Some(deg) = opts.mag_axes_deg {
         specs.push(crate::variants::mag_axes_spec(deg));
     }
-    let replay = crate::replay_with(&log, &specs)?;
+    let detected = rate::detect(&log)?;
+    let replay = crate::replay_at(&log, &specs, detected.rate)?;
     let f = crate::faithfulness(&log, &replay);
 
     let comparison = (opts.compare || opts.mag_axes_deg.is_some()).then(|| {
@@ -229,7 +252,7 @@ pub fn analyse(
         });
         Comparison {
             reference_coverage_pct: 100.0 * covered as f64 / refr.len().max(1) as f64,
-            turn_seconds: turning as f64 / 1000.0,
+            turn_seconds: replay.rate.seconds(turning),
             turn_coverage_pct: (turning > 0)
                 .then_some(100.0 * turn_covered as f64 / turning as f64),
             vs_reference: rows(reference::score_all_by(&replay, &refr, select)),
@@ -272,7 +295,8 @@ pub fn analyse(
         log: name.to_string(),
         truncated: log.truncated,
         damaged: log.damaged,
-        coverage: (&replay.coverage).into(),
+        sample_rate: (&detected).into(),
+        coverage: CoverageReport::new(&replay.coverage, replay.rate),
         faithfulness: (&f).into(),
         comparison,
         mag_axes: opts.mag_axes_deg.map(|deg| MagAxes {

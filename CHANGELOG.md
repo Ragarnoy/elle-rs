@@ -120,6 +120,9 @@ the surface they break: operator behaviour, RPC ICD, flash profile, ULog or even
   older logs with the alignment applied.
 
 ### Added
+- `elle-replay` (host tool) replays logs recorded at 800 Hz (rev B's ICM-45686) as well
+  as 1000 Hz: it measures the rate from the log's sample times, reports it
+  (`sample_rate` in `--json` and `elle mcp`'s `replay`) and refuses any other.
 - `board-rev-b` build for the rev B board (RPC ICD, additive: build-info bit 5, an
   erase refusal code; event 180; flash profile: settings at 0x1F0000 on rev B only).
   It has the 2 MB flash layout and refuses every arm until the bench gates of

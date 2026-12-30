@@ -295,3 +295,41 @@ fn a_simulation_never_replaces_a_flight_log() {
     }
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn an_800_hz_flight_replays_exactly_and_the_same_physics_hold() {
+    use elle_control::attitude::AhrsTurnComp;
+    use elle_replay::rate::SampleRate;
+    let profile = [
+        Segment::Straight { secs: 5.0 },
+        Segment::Turn {
+            bank_deg: 30.0,
+            secs: 15.0,
+        },
+        Segment::Straight { secs: 5.0 },
+    ];
+    for (mode, gate_g, rms_deg) in [
+        (AhrsTurnComp::Off, None, 5.0..15.0),
+        (AhrsTurnComp::Off, Some(0.05), 0.0..15.0),
+        (AhrsTurnComp::Centripetal, None, 0.0..0.5),
+        (AhrsTurnComp::GnssAccel, None, 0.0..3.0),
+    ] {
+        let cfg = Config {
+            rate: SampleRate::Hz800,
+            turn_comp: mode,
+            gate_g,
+            ..Config::default()
+        };
+        let f = sim::fly(&cfg, &profile).unwrap();
+        assert_eq!(f.truth.len(), 25 * 800);
+        let log = ULog::parse(&f.ulog).unwrap();
+        let rep = elle_replay::replay(&log).unwrap();
+        assert_eq!(rep.rate, SampleRate::Hz800);
+        let fa = elle_replay::faithfulness(&log, &rep);
+        assert!(fa.ok(), "{mode:?}: replay not exact: {fa:?}");
+        // The attitude goes into the log every 5 ms at either rate.
+        assert!(fa.exact > 4900, "{fa:?}");
+        let rms = turn_roll_rms(&f, &rep);
+        assert!(rms_deg.contains(&rms), "{mode:?} {gate_g:?}: {rms:.2}°");
+    }
+}

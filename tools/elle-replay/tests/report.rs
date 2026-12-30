@@ -2,6 +2,7 @@
 //!
 //!   cargo test -p elle-replay --target x86_64-unknown-linux-gnu --test report
 
+use elle_replay::rate::SampleRate;
 use elle_replay::report::{self, Options, Report};
 use elle_replay::sim::{self, Config, Segment};
 
@@ -82,4 +83,51 @@ fn reference_coverage_is_told_for_the_turns_alone() {
     let f = sim::fly(&Config::default(), &[Segment::Straight { secs: 5.0 }]).unwrap();
     let c = analyse(&f.ulog, &opts).comparison.unwrap();
     assert_eq!((c.turn_seconds, c.turn_coverage_pct), (0.0, None));
+}
+
+#[test]
+fn the_sample_rate_is_told_and_times_follow_it() {
+    let profile = [
+        Segment::Straight { secs: 5.0 },
+        Segment::Turn {
+            bank_deg: 30.0,
+            secs: 10.0,
+        },
+        Segment::Straight { secs: 5.0 },
+    ];
+    let opts = Options {
+        compare: true,
+        ..Options::default()
+    };
+    let mut roll = Vec::new();
+    for rate in SampleRate::ALL {
+        let cfg = Config {
+            rate,
+            ..Config::default()
+        };
+        let f = sim::fly(&cfg, &profile).unwrap();
+        let r = report::analyse("test", &f.ulog, &opts, Some(&f.truth))
+            .unwrap()
+            .0;
+        assert!(r.ok(), "{:?}", r.problems);
+        assert!((r.coverage.seconds - 20.0).abs() < 0.02, "{:?}", r.coverage);
+        let c = r.comparison.as_ref().unwrap();
+        assert!((c.turn_seconds - 10.0).abs() < 1.0, "{}", c.turn_seconds);
+        // The firmware's filter as a variant runs at the log's rate too.
+        assert_eq!(c.vs_firmware[0].max_deg, [0.0; 3]);
+        // The reference holds against the truth, so its step is right.
+        let reference = c.reference_vs_truth.as_ref().unwrap();
+        assert!(reference.roll_rms_deg < 0.2, "{reference:?}");
+        roll.push(c.vs_truth.as_ref().unwrap()[0].roll_rms_deg);
+
+        // As `elle mcp` reads it.
+        let json: serde_json::Value =
+            serde_json::from_str(&serde_json::to_string_pretty(&r).unwrap()).unwrap();
+        let told = &json["sample_rate"];
+        assert_eq!(told["hz"], rate.hz());
+        assert_eq!(told["period_us"], rate.period_us());
+        let measured = told["measured_period_us"].as_f64().unwrap();
+        assert!((measured - rate.period_us() as f64).abs() < 1.0);
+    }
+    assert!((roll[0] - roll[1]).abs() < 0.2, "{roll:?}");
 }

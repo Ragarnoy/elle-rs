@@ -1990,10 +1990,10 @@ impl ElleMcp {
 
     #[tool(
         description = "Replay a raw IMU log (imu-raw-log build) through the firmware's attitude \
-        pipeline (elle-replay): coverage, whether the replay reproduces the firmware exactly \
-        (`problems` empty), and with `compare` every filter's roll/pitch error in turns against \
-        the gyro reference. `simulate` writes and analyses a simulated flight instead. The first \
-        call builds elle-replay (a minute)."
+        pipeline (elle-replay): IMU sample rate, coverage, whether the replay reproduces the \
+        firmware exactly (`problems` empty), and with `compare` every filter's roll/pitch error \
+        in turns against the gyro reference. `simulate` writes and analyses a simulated flight \
+        instead. The first call builds elle-replay (a minute)."
     )]
     async fn replay(&self, Parameters(r): Parameters<ReplayReq>) -> ToolResult {
         use crate::analysis::{ReplayOpts, logs_dir, replay, resolve_log};

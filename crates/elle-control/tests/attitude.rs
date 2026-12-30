@@ -262,3 +262,112 @@ fn smooth_weighting_corrects_between_full_and_none() {
     assert!(smooth > 0.0 && smooth < ungated, "{smooth} vs {ungated}");
     assert!(shut < smooth, "{shut} vs {smooth}");
 }
+
+use elle_control::attitude::{AhrsTurnComp, AidState, Attitude};
+
+/// `secs` with a gyro, accel and GNSS velocity that all move, on a pipeline
+/// for samples `period_us` apart: the attitude and compensation state after each.
+fn fly_period(mut p: AttitudePipeline, period_us: u64, secs: u64) -> Vec<(Attitude, AidState)> {
+    (0..secs * 1_000_000 / period_us)
+        .map(|i| {
+            let t_us = i * period_us;
+            let t = t_us as f32 * 1e-6;
+            // Solutions stop after 1.5 s, so their ages matter.
+            if t_us.is_multiple_of(200_000) && t_us < 1_500_000 {
+                let vel = [15.0 * (2.0 * t).cos(), 15.0 * (2.0 * t).sin(), 0.0];
+                p.on_gnss_fix(t_us, vel, true);
+            }
+            let gyro = Vector3::new(0.5 * (30.0 * t).sin(), 0.3 * (20.0 * t).cos(), 1.0);
+            let accel = Vector3::new(3.0 * (5.0 * t).sin(), 0.3, G);
+            let att = p.fuse(gyro, accel, Some(&Vector3::new(0.2, 0.05, -0.4)));
+            // The low-pass is empty (NaN) without a gate.
+            (
+                att,
+                p.aid_state().map(|v| if v.is_nan() { -1.0 } else { v }),
+            )
+        })
+        .collect()
+}
+
+const MODES: [(AhrsTurnComp, Option<f32>); 4] = [
+    (AhrsTurnComp::Off, None),
+    (AhrsTurnComp::Off, Some(0.03)),
+    (AhrsTurnComp::Centripetal, None),
+    (AhrsTurnComp::GnssAccel, None),
+];
+
+#[test]
+fn an_explicit_period_equal_to_the_builds_changes_nothing() {
+    let period_us = elle_config::AHRS_SAMPLE_PERIOD_US;
+    for (mode, gate) in MODES {
+        let a = AttitudePipeline::with_modes(mode, gate);
+        let b = AttitudePipeline::with_period(mode, gate, period_us);
+        assert_eq!(fly_period(a, period_us, 2), fly_period(b, period_us, 2));
+    }
+}
+
+#[test]
+fn at_800_hz_the_filters_keep_their_time_constants() {
+    for (mode, gate) in MODES {
+        let fly = |period_us| {
+            let p = AttitudePipeline::with_period(mode, gate, period_us);
+            fly_period(p, period_us, 3)
+        };
+        let (a, b) = (fly(1000), fly(1250));
+        // The same instants, 5 ms apart: 5 samples of one, 4 of the other.
+        let mut worst = [0f32; 3];
+        for ((x, xs), (y, ys)) in a.iter().step_by(5).zip(b.iter().step_by(4)).skip(20) {
+            let yaw = (x.yaw - y.yaw + core::f32::consts::PI)
+                .rem_euclid(2.0 * core::f32::consts::PI)
+                - core::f32::consts::PI;
+            for d in [x.pitch - y.pitch, x.roll - y.roll, yaw] {
+                worst[0] = worst[0].max(d.abs());
+            }
+            for d in [x.pitch_rate - y.pitch_rate, x.roll_rate - y.roll_rate] {
+                worst[1] = worst[1].max(d.abs());
+            }
+            for (p, q) in xs.iter().zip(ys) {
+                worst[2] = worst[2].max((p - q).abs());
+            }
+        }
+        // rad, rad/s, and weights, m/s and m/s² in the state.
+        assert!(
+            worst[0] < 0.001 && worst[1] < 0.001 && worst[2] < 0.005,
+            "{mode:?} {gate:?}: {worst:?}"
+        );
+    }
+}
+
+#[test]
+fn time_constants_are_in_seconds_at_any_period() {
+    use elle_control::attitude::{AccelGate, GnssAid, GnssFix, TurnComp};
+    let mut aid = GnssAid::default();
+    aid.on_fix(GnssFix {
+        index: 0,
+        t_us: 0,
+        vel_ned: [15.0, 0.0, 0.0],
+        pvt: true,
+    });
+    let max_us = u64::from(elle_config::AHRS_TURN_COMP_MAX_AGE_MS + 1) * 1000;
+    let mut shut_s = Vec::new();
+    for period_us in [1000, 1250] {
+        // A fix is used while it is at most AHRS_TURN_COMP_MAX_AGE_MS old.
+        let too_old = max_us.div_ceil(period_us) as u32;
+        assert!(aid.at_period(too_old - 1, period_us).speed.is_some());
+        assert!(aid.at_period(too_old, period_us).speed.is_none());
+        // Half the ramp fades the correction halfway in.
+        let samples = |s: f32| (s * 1e6) as u64 / period_us;
+        let mut turn = TurnComp::with_period(period_us);
+        for _ in 0..samples(elle_config::AHRS_TURN_COMP_RAMP_S / 2.0) {
+            turn.update(Some(15.0));
+        }
+        assert!((turn.weight() - 0.5).abs() < 0.01, "{}", turn.weight());
+        // A sustained 1.5 g shuts the gate after the same time.
+        let mut gate = AccelGate::with_period(Some(0.25), period_us);
+        gate.weight(&Vector3::new(0.0, 0.0, 9.806_65));
+        let load = Vector3::new(0.0, 0.0, 1.5 * 9.806_65);
+        let n = (0..1000).position(|_| gate.skip(&load)).unwrap();
+        shut_s.push(n as f32 * period_us as f32 * 1e-6);
+    }
+    assert!((shut_s[0] - shut_s[1]).abs() < 0.002, "{shut_s:?}");
+}

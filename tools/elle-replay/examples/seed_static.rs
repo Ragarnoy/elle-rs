@@ -25,7 +25,7 @@ fn main() {
                 );
                 f.set_orientation(q);
                 let mut worst = 0f32;
-                for _ in 0..120_000 {
+                for _ in 0..120_000_000 / elle_config::AHRS_SAMPLE_PERIOD_US {
                     let q = f.update(Vector3::zeros(), accel, mag);
                     let (p, r, _) = angles(&q);
                     worst = worst.max(p.hypot(r).to_degrees());

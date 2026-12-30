@@ -84,6 +84,10 @@ any context on, in every mode (tests: `crates/elle-control/tests/imu_raw.rs`). L
 `elle-replay LOG` checks it on every log: each `attitude_data` must be reproduced
 exactly; any mismatch fails the run, and nothing else it reports is trusted.
 
+The firmware integrates a fixed step per sample, which the log does not state, so
+`elle-replay` measures it from the `imu_raw` times: 1000 µs (rev A) or 1250 µs (rev B,
+ICM-45686 at 800 Hz), within 2 %. It prints the rate and refuses a log at any other.
+
 ## Mag axes (proposal 0010)
 
 The MMC5616WA sits a quarter turn round from the ICM-42686 on the rev A board:

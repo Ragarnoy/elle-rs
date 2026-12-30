@@ -3,7 +3,8 @@
 //!
 //! Replays a raw IMU log (`imu-raw-log` build) through the firmware's attitude
 //! pipeline and checks it reproduces the attitude the aircraft logged; exits
-//! non-zero when it does not. `--compare` also runs the alternative filters
+//! non-zero when it does not. The sample rate (1000 or 800 Hz) is told from the
+//! log's sample times; any other is refused. `--compare` also runs the alternative filters
 //! and scores everything against a gyro-only reference through turns.
 //! `--simulate` first writes a simulated flight (turns both ways at 15, 30 and
 //! 45°, a pull-up, circles) to the given path, then analyses it the same way,
@@ -94,6 +95,10 @@ fn print_report(r: &Report) {
             r.damaged
         );
     }
+    println!(
+        "  IMU sample rate {} Hz ({} µs per sample, measured {:.1} µs)",
+        r.sample_rate.hz, r.sample_rate.period_us, r.sample_rate.measured_period_us
+    );
     let c = &r.coverage;
     println!(
         "  samples {} ({:.1} s), synced {} ({:.1}%), gaps {} ({} samples lost), ULog dropouts {} ({} broke sync)",

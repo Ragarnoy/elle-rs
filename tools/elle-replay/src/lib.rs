@@ -7,6 +7,7 @@
 //! ([`Faithfulness`]). Any mismatch means the harness does not reproduce the
 //! firmware, and nothing it says about other filters can be trusted.
 
+pub mod rate;
 pub mod reference;
 pub mod report;
 pub mod sim;
@@ -21,6 +22,7 @@ use elle_control::imu_raw::{
 };
 use nalgebra::{Quaternion, UnitQuaternion, Vector3};
 
+use crate::rate::SampleRate;
 use crate::ulog::ULog;
 
 /// One replayed sample.
@@ -28,8 +30,8 @@ use crate::ulog::ULog;
 pub struct Sample {
     pub index: u32,
     /// Estimated sample time, µs since boot: the batch's first-sample time
-    /// plus 1 ms per sample, but never past the next batch's (samples drained
-    /// from a FIFO backlog were read back to back).
+    /// plus one sample period each, but never past the next batch's (samples
+    /// drained from a FIFO backlog were read back to back).
     pub t_us: u64,
     /// The attitude while synced (firmware-exact angles); `None` before the
     /// first context and after a gap until the next one.
@@ -89,6 +91,8 @@ pub struct Input {
 /// Every recorded sample (synced or not) plus coverage.
 #[derive(Clone, Debug, Default)]
 pub struct Replay {
+    /// The sample rate it was replayed at.
+    pub rate: SampleRate,
     pub samples: Vec<Sample>,
     /// Aligned with `samples`.
     pub inputs: Vec<Input>,
@@ -135,7 +139,7 @@ enum Event {
 /// An event keyed for ordering: (sample index, rank within that index, event).
 type Keyed = (u32, u8, Event);
 
-fn events(log: &ULog) -> Result<(Vec<Keyed>, Coverage)> {
+fn events(log: &ULog, rate: SampleRate) -> Result<(Vec<Keyed>, Coverage)> {
     let Some(raw) = log.get("imu_raw") else {
         bail!("no imu_raw records: not an imu-raw-log build, or recording never started");
     };
@@ -166,7 +170,7 @@ fn events(log: &ULog) -> Result<(Vec<Keyed>, Coverage)> {
                 first.wrapping_add(k as u32),
                 2,
                 Event::Sample {
-                    t_us: (t0 + 1000 * k as u64).min(next_t0),
+                    t_us: (t0 + rate.period_us() * k as u64).min(next_t0),
                     gyro,
                     accel,
                     after_dropout: after_dropout && k == 0,
@@ -294,7 +298,8 @@ fn events(log: &ULog) -> Result<(Vec<Keyed>, Coverage)> {
     Ok((ev, cov))
 }
 
-/// Replay every raw sample in the log.
+/// Replay every raw sample in the log, at the rate it was recorded
+/// ([`rate::detect`]).
 pub fn replay(log: &ULog) -> Result<Replay> {
     replay_with(log, &[])
 }
@@ -305,10 +310,18 @@ fn quat(v: [f32; 4]) -> UnitQuaternion<f32> {
 
 /// Replay every raw sample, and run each variant in `specs` alongside.
 pub fn replay_with(log: &ULog, specs: &[variants::Spec]) -> Result<Replay> {
-    let (ev, mut coverage) = events(log)?;
-    let mut rp = Replayer::new();
-    let mut runs: Vec<variants::Running> =
-        specs.iter().cloned().map(variants::Running::new).collect();
+    replay_at(log, specs, rate::detect(log)?.rate)
+}
+
+/// As [`replay_with`] at a given rate, whatever the log's times say.
+pub fn replay_at(log: &ULog, specs: &[variants::Spec], rate: SampleRate) -> Result<Replay> {
+    let (ev, mut coverage) = events(log, rate)?;
+    let mut rp = Replayer::with_period(rate.period_us());
+    let mut runs: Vec<variants::Running> = specs
+        .iter()
+        .cloned()
+        .map(|s| variants::Running::new(s, rate))
+        .collect();
     let mut tracks: Vec<Track> = specs
         .iter()
         .map(|s| Track {
@@ -403,7 +416,7 @@ pub fn replay_with(log: &ULog, specs: &[variants::Spec]) -> Result<Replay> {
                 was_synced = synced;
                 let g = mount * (Vector3::from(gyro.map(|r| decode(r, GYRO_SCALE))) - bias);
                 let a = mount * Vector3::from(accel.map(|r| decode(r, ACCEL_SCALE)));
-                let aid = aid_src.at(index);
+                let aid = aid_src.at_period(index, rate.period_us());
                 inputs.push(Input {
                     gyro: g,
                     accel: a,
@@ -429,6 +442,7 @@ pub fn replay_with(log: &ULog, specs: &[variants::Spec]) -> Result<Replay> {
         }
     }
     Ok(Replay {
+        rate,
         samples,
         inputs,
         coverage,
@@ -497,18 +511,20 @@ pub fn compare(replay: &Replay) -> Vec<Comparison> {
 /// older builds stamped it when logged, and the loop only logs an attitude
 /// younger than `IMU_MAX_AGE_MS`.
 const MATCH_WINDOW_US: u64 = elle_config::IMU_MAX_AGE_MS * 1000;
-/// How far off a replayed sample's estimated time can be, µs. A batch that
-/// ends a FIFO backlog is the worst: its samples were read up to ~5 ms before
-/// their estimates, and the attitude is stamped at the wake, before the few ms
-/// the backlog took to read.
-const MATCH_SLACK_US: u64 = 1000 * BATCH_SAMPLES as u64;
+/// How far off a replayed sample's estimated time can be, µs: a batch's length.
+/// A batch that ends a FIFO backlog is the worst: its samples were read up to
+/// about half that before their estimates, and the attitude is stamped at the
+/// wake, before the few ms the backlog took to read.
+const fn match_slack_us(rate: SampleRate) -> u64 {
+    rate.period_us() * BATCH_SAMPLES as u64
+}
 
 /// Compare the replay with every `attitude_data` the firmware logged.
 ///
 /// `attitude_data` carries the time its sample was read, or in older builds
 /// when it was logged, and the replayed samples' times are estimates, so each
 /// one is matched by value: an exact (pitch, roll, yaw) among the samples of
-/// the preceding [`MATCH_WINDOW_US`], [`MATCH_SLACK_US`] either side. It only
+/// the preceding [`MATCH_WINDOW_US`], [`match_slack_us`] either side. It only
 /// counts as mismatched when the replay holds that whole window synced, with
 /// no gap in it or just after it; otherwise its source sample may be one the
 /// replay could not reproduce, and it is unchecked.
@@ -519,12 +535,13 @@ pub fn faithfulness(log: &ULog, replay: &Replay) -> Faithfulness {
         return out;
     };
     let s = &replay.samples;
+    let slack_us = match_slack_us(replay.rate);
     for r in &att.records {
         let t = att.u64(r, "timestamp");
         let want = (att.f32(r, "pitch"), att.f32(r, "roll"), att.f32(r, "yaw"));
-        let from = t.saturating_sub(MATCH_WINDOW_US + MATCH_SLACK_US);
+        let from = t.saturating_sub(MATCH_WINDOW_US + slack_us);
         let lo = s.partition_point(|x| x.t_us < from);
-        let hi = s.partition_point(|x| x.t_us <= t + MATCH_SLACK_US);
+        let hi = s.partition_point(|x| x.t_us <= t + slack_us);
         let window = &s[lo..hi];
         let angles = |x: &Sample| x.att.map(|a| (a.pitch, a.roll, a.yaw));
         if window.iter().any(|x| angles(x) == Some(want)) {
@@ -534,9 +551,7 @@ pub fn faithfulness(log: &ULog, replay: &Replay) -> Faithfulness {
         // Complete: the window starts early enough, every sample in it is
         // synced, and the samples run on without a break through the one just
         // after it (a gap at the window's end could hide the source sample).
-        let complete = window
-            .first()
-            .is_some_and(|f| f.t_us <= from + MATCH_SLACK_US)
+        let complete = window.first().is_some_and(|f| f.t_us <= from + slack_us)
             && window.iter().all(|x| x.att.is_some())
             && s.get(lo..=hi).is_some_and(|w| {
                 w.windows(2)

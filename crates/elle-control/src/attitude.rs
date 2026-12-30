@@ -93,6 +93,10 @@ pub struct AttitudePipeline {
     gate: AccelGate,
     /// Samples fused so far (the raw capture's sample index).
     index: u32,
+    /// Time between samples, µs: `AHRS_SAMPLE_PERIOD_US` unless built with
+    /// [`Self::with_period`].
+    #[cfg(not(target_os = "none"))]
+    period_us: u64,
 }
 
 impl Default for AttitudePipeline {
@@ -152,16 +156,53 @@ impl AttitudePipeline {
     /// (for a replay of a build configured differently, or a simulation).
     #[must_use]
     pub fn with_modes(mode: AhrsTurnComp, gate_g: Option<f32>) -> Self {
+        Self::build(mode, gate_g, elle_config::AHRS_SAMPLE_PERIOD_US)
+    }
+
+    /// As [`Self::with_modes`] for samples `period_us` apart: a replay or
+    /// simulation of a board whose IMU runs at another rate than this build's.
+    #[cfg(not(target_os = "none"))]
+    #[must_use]
+    pub fn with_period(mode: AhrsTurnComp, gate_g: Option<f32>, period_us: u64) -> Self {
+        Self::build(mode, gate_g, period_us)
+    }
+
+    /// A fresh pipeline for the same sample period with other modes.
+    #[must_use]
+    pub fn reconfigured(&self, mode: AhrsTurnComp, gate_g: Option<f32>) -> Self {
+        Self::build(mode, gate_g, self.period_us())
+    }
+
+    /// Time between samples, µs. The firmware's is the build's constant, so it
+    /// carries no field for it; only on the host can another be chosen.
+    const fn period_us(&self) -> u64 {
+        #[cfg(target_os = "none")]
+        return elle_config::AHRS_SAMPLE_PERIOD_US;
+        #[cfg(not(target_os = "none"))]
+        self.period_us
+    }
+
+    /// The GNSS aid at the sample being fused.
+    fn aid_now(&self) -> Aid {
+        // Same thing either way; going through `at` keeps the firmware image
+        // what it was before the period could be chosen.
+        #[cfg(target_os = "none")]
+        return self.aid.at(self.index);
+        #[cfg(not(target_os = "none"))]
+        self.aid.at_period(self.index, self.period_us)
+    }
+
+    fn build(mode: AhrsTurnComp, gate_g: Option<f32>, period_us: u64) -> Self {
         Self {
             ahrs: Madgwick::new(
-                Duration::from_micros(elle_config::AHRS_SAMPLE_PERIOD_US),
+                Duration::from_micros(period_us),
                 MadgwickParams {
                     beta: elle_config::AHRS_BETA,
                 },
             ),
             rate_filter: GyroFilter::new(
                 elle_config::GYRO_RATE_LPF_HZ,
-                elle_config::IMU_UPDATE_FREQUENCY_HZ as f32,
+                1_000_000.0 / period_us as f32,
             ),
             mount: UnitQuaternion::identity(),
             board: UnitQuaternion::identity(),
@@ -170,10 +211,13 @@ impl AttitudePipeline {
             mode,
             gate_g,
             aid: GnssAid::default(),
-            turn: TurnComp::new(),
-            earth: TurnComp::new(),
-            gate: AccelGate::new(gate_g).smooth(elle_config::AHRS_ACCEL_GATE_SMOOTH),
+            turn: TurnComp::with_period(period_us),
+            earth: TurnComp::with_period(period_us),
+            gate: AccelGate::with_period(gate_g, period_us)
+                .smooth(elle_config::AHRS_ACCEL_GATE_SMOOTH),
             index: 0,
+            #[cfg(not(target_os = "none"))]
+            period_us,
         }
     }
 
@@ -322,11 +366,11 @@ impl AttitudePipeline {
         match self.mode {
             AhrsTurnComp::Off => {}
             AhrsTurnComp::Centripetal => {
-                self.turn.update(self.aid.at(self.index).speed);
+                self.turn.update(self.aid_now().speed);
                 accel = self.turn.correct(&gyro, &accel);
             }
             AhrsTurnComp::GnssAccel => {
-                let a = self.aid.at(self.index).accel_earth;
+                let a = self.aid_now().accel_earth;
                 // The fade only; its "speed" is unused here.
                 self.earth.update(a.map(|_| 1.0));
                 if let Some(a) = a
@@ -455,7 +499,7 @@ const ACCEL_FRESH_MS: u32 = 300;
 const ACCEL_MAX_SPAN_US: u64 = 500_000;
 
 /// The last two GNSS fixes, turned into an [`Aid`] at any later sample. Ages
-/// are counted in samples (`AHRS_SAMPLE_PERIOD_US` each), so a replay decides
+/// are counted in samples (of the pipeline's period), so a replay decides
 /// freshness exactly as the aircraft did.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct GnssAid {
@@ -469,12 +513,20 @@ impl GnssAid {
         self.last = Some(fix);
     }
 
+    /// The aid at sample `index`, with samples `AHRS_SAMPLE_PERIOD_US` apart.
     #[must_use]
     pub fn at(&self, index: u32) -> Aid {
+        self.at_period(index, elle_config::AHRS_SAMPLE_PERIOD_US)
+    }
+
+    /// As [`Self::at`], with samples `period_us` apart.
+    #[inline]
+    #[must_use]
+    pub fn at_period(&self, index: u32, period_us: u64) -> Aid {
         let Some(last) = self.last else {
             return Aid::default();
         };
-        let age_us = u64::from(index.wrapping_sub(last.index)) * elle_config::AHRS_SAMPLE_PERIOD_US;
+        let age_us = u64::from(index.wrapping_sub(last.index)) * period_us;
         let age_ms = u32::try_from(age_us / 1000).unwrap_or(u32::MAX);
         let v = Vector3::from(last.vel_ned);
         let speed = usable_ground_speed(v.norm(), age_ms, last.pvt);
@@ -543,14 +595,19 @@ impl Default for TurnComp {
 }
 
 impl TurnComp {
+    /// Updated once per firmware sample (`AHRS_SAMPLE_PERIOD_US`).
     #[must_use]
     pub fn new() -> Self {
+        Self::with_period(elle_config::AHRS_SAMPLE_PERIOD_US)
+    }
+
+    /// Updated every `period_us`.
+    #[must_use]
+    pub fn with_period(period_us: u64) -> Self {
         Self {
             weight: 0.0,
             speed: 0.0,
-            step: elle_config::AHRS_SAMPLE_PERIOD_US as f32
-                / 1_000_000.0
-                / elle_config::AHRS_TURN_COMP_RAMP_S,
+            step: period_us as f32 / 1_000_000.0 / elle_config::AHRS_TURN_COMP_RAMP_S,
         }
     }
 
@@ -595,10 +652,17 @@ pub struct AccelGate {
 
 impl AccelGate {
     /// `threshold_g`: skip while the low-passed magnitude is further than this
-    /// from 1 g; `None` never skips.
+    /// from 1 g; `None` never skips. Fed once per firmware sample
+    /// (`AHRS_SAMPLE_PERIOD_US`).
     #[must_use]
     pub fn new(threshold_g: Option<f32>) -> Self {
-        let dt = elle_config::AHRS_SAMPLE_PERIOD_US as f32 / 1_000_000.0;
+        Self::with_period(threshold_g, elle_config::AHRS_SAMPLE_PERIOD_US)
+    }
+
+    /// As [`Self::new`], fed every `period_us`.
+    #[must_use]
+    pub fn with_period(threshold_g: Option<f32>, period_us: u64) -> Self {
+        let dt = period_us as f32 / 1_000_000.0;
         let rc = 1.0 / (2.0 * core::f32::consts::PI * elle_config::AHRS_ACCEL_GATE_LPF_HZ);
         Self {
             threshold_ms2: threshold_g.map(|g| g * G),
