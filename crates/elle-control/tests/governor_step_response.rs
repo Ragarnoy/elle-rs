@@ -2,8 +2,8 @@
 //!
 //! These exist because of a latch-up found on the bench: dropping the TUI throttle
 //! from 40% to 10% left the engine commanded off permanently (`cmd:0`, `0 RPM`,
-//! against a live 1336 RPM target), while 20% -> 10% behaved fine. Three pieces
-//! closed a loop:
+//! against a live 1336 RPM target), while 20% -> 10% behaved fine (the dart, with
+//! the prop it had then). Three pieces closed a loop:
 //!
 //!   1. `dshot.rs` sent `MotorStop` whenever the *governor output* was 0 and then
 //!      fabricated `erpm = 0, valid = true` for the cache;
@@ -12,29 +12,34 @@
 //!      read while MotorStop is going out;
 //!   3. the frozen huge negative error clamped the output back to 0. Repeat forever.
 //!
-//! Run on the host: `cargo test -p elle-control --target x86_64-unknown-linux-gnu
-//! --features elle-config/platform-dart`.
+//! Each platform runs against its own measured sweep, and the eagle against each of
+//! its two engines: they are up to ~5% apart, and the feedforward table is their
+//! average, so on neither one is the feedforward alone exact.
+//!
+//!   cargo test -p elle-control --target x86_64-unknown-linux-gnu --test governor_step_response
+//!   cargo test -p elle-control --target x86_64-unknown-linux-gnu --features platform-dart --test governor_step_response
 
-#![cfg(feature = "platform-dart")]
-
+use elle_config::{GOVERNOR_DSHOT_MAX, MAX_ERPM};
 use elle_control::governor::RpmGovernor;
 
-/// Full-stick target, matching `MAX_ERPM` for the dart. The plant model below is
-/// the 3-blade rpm_range sweep (2026-09-26) that `GOVERNOR_FF_TABLE` was built
-/// from, with its measured full-throttle point, so full stick is reachable with a
-/// small margin (107,520 vs 107,100).
-const MAX_ERPM: u32 = 107_100;
-const POLE_PAIRS: u32 = 7;
 /// Motor + prop spin-up/down time constant, seconds.
 const TAU: f32 = 0.15;
 const DT: f32 = 0.001;
+/// Settled means this close to the target, eRPM: a little over the governor's
+/// deadband (`GOVERNOR_DEADBAND_ERPM`, 500), inside which it does not correct.
+const SETTLED_ERPM: u32 = 700;
 
-/// Steady-state eRPM the dart reaches at a given DShot value, from the 3-blade
-/// rpm_range sweep, used here as a plant model. Same points as `GOVERNOR_FF_TABLE`,
-/// except the last row keeps the measured value (15,360 RPM × 7) instead of the
-/// table's `MAX_ERPM` pin.
-fn erpm_steady_state(dshot: u16) -> f32 {
-    const T: [(f32, f32); 21] = [
+/// Steady-state (eRPM, DShot) of one engine, used as the plant model.
+type Curve = &'static [(f32, f32)];
+
+/// The 3-blade rpm_range sweep (2026-09-26) that `GOVERNOR_FF_TABLE` was built from.
+/// Same points, except the last row keeps the measured value (15,360 RPM × 7)
+/// instead of the table's `MAX_ERPM` pin, so full stick is reachable with a small
+/// margin.
+#[cfg(feature = "platform-dart")]
+const ENGINES: [(&str, Curve); 1] = [(
+    "single",
+    &[
         (2814., 48.),
         (10437., 148.),
         (18984., 248.),
@@ -56,19 +61,70 @@ fn erpm_steady_state(dshot: u16) -> f32 {
         (103901., 1848.),
         (106379., 1948.),
         (107520., 1998.),
-    ];
+    ],
+)];
+
+/// The rpm_range sweep (2026-09-26) of each engine, from the per-engine readings in
+/// `GOVERNOR_FF_TABLE`'s comments (sweep RPM × 7) and the measured values at its
+/// ceiling. The left engine loses RPM above that ceiling, so [`Rig`] checks the
+/// governor never goes there.
+#[cfg(not(feature = "platform-dart"))]
+const ENGINES: [(&str, Curve); 2] = [
+    (
+        "left",
+        &[
+            (6370., 48.),
+            (19278., 148.),
+            (31248., 248.),
+            (43120., 348.),
+            (53998., 448.),
+            (64764., 548.),
+            (76153., 648.),
+            (87773., 748.),
+            (98147., 848.),
+            (107569., 948.),
+            (115423., 1048.),
+            (123599., 1148.),
+            (131943., 1248.),
+            (139587., 1348.),
+            (149723., 1498.),
+        ],
+    ),
+    (
+        "right",
+        &[
+            (6272., 48.),
+            (19012., 148.),
+            (30877., 248.),
+            (42735., 348.),
+            (53452., 448.),
+            (64344., 548.),
+            (75453., 648.),
+            (86989., 748.),
+            (97244., 848.),
+            (106624., 948.),
+            (114499., 1048.),
+            (122241., 1148.),
+            (130326., 1248.),
+            (138341., 1348.),
+            (142359., 1498.),
+        ],
+    ),
+];
+
+fn erpm_steady_state(curve: Curve, dshot: u16) -> f32 {
     let d = f32::from(dshot);
-    if d <= T[0].1 {
-        return T[0].0 * d / T[0].1;
+    if d <= curve[0].1 {
+        return curve[0].0 * d / curve[0].1;
     }
-    for i in 1..T.len() {
-        if d <= T[i].1 {
-            let (e0, d0) = T[i - 1];
-            let (e1, d1) = T[i];
+    for i in 1..curve.len() {
+        if d <= curve[i].1 {
+            let (e0, d0) = curve[i - 1];
+            let (e1, d1) = curve[i];
             return e0 + (d - d0) * (e1 - e0) / (d1 - d0);
         }
     }
-    T[T.len() - 1].0
+    curve[curve.len() - 1].0
 }
 
 /// Stick percentage -> governor target eRPM, mirroring `FlightController::engine_output`
@@ -79,13 +135,17 @@ fn target_for(stick_pct: f32) -> u32 {
 
 /// One engine plus the parts of the DShot task that close the loop around the governor.
 struct Rig {
+    engine: &'static str,
+    curve: Curve,
     gov: RpmGovernor,
     erpm: f32,
 }
 
 impl Rig {
-    fn new() -> Self {
+    fn new((engine, curve): (&'static str, Curve)) -> Self {
         Self {
+            engine,
+            curve,
             gov: RpmGovernor::new(),
             erpm: 0.0,
         }
@@ -111,13 +171,23 @@ impl Rig {
             let stopped = target == 0 || (report_zero_on_zero_cmd && cmd == 0);
             let reported = if stopped { 0 } else { self.erpm as u32 };
             cmd = self.gov.update(target, reported, true);
-            self.erpm += (erpm_steady_state(cmd) - self.erpm) * DT / TAU;
+            assert!(
+                cmd <= GOVERNOR_DSHOT_MAX,
+                "{}: output {cmd} past the ceiling",
+                self.engine
+            );
+            self.erpm += (erpm_steady_state(self.curve, cmd) - self.erpm) * DT / TAU;
         }
         cmd
     }
 
-    fn rpm(&self) -> u32 {
-        self.erpm as u32 / POLE_PAIRS
+    fn assert_settled(&self, target: u32, tolerance: u32) {
+        assert!(
+            (self.erpm as u32).abs_diff(target) < tolerance,
+            "{} engine did not settle at {target} eRPM: {}",
+            self.engine,
+            self.erpm
+        );
     }
 }
 
@@ -127,22 +197,16 @@ impl Rig {
 fn large_step_down_settles_and_does_not_latch_off() {
     let hi = target_for(0.40);
     let lo = target_for(0.10);
-    let mut rig = Rig::new();
+    for engine in ENGINES {
+        let mut rig = Rig::new(engine);
 
-    rig.hold(hi, 3.0);
-    assert!(
-        rig.rpm().abs_diff(hi / POLE_PAIRS) < 100,
-        "did not reach the 40% target: {} RPM",
-        rig.rpm()
-    );
+        rig.hold(hi, 3.0);
+        rig.assert_settled(hi, SETTLED_ERPM);
 
-    let cmd = rig.hold(lo, 5.0);
-    assert!(cmd > 0, "engine latched off (cmd 0) with a live target");
-    assert!(
-        rig.rpm().abs_diff(lo / POLE_PAIRS) < 100,
-        "did not settle at the 10% target: {} RPM (cmd {cmd})",
-        rig.rpm()
-    );
+        let cmd = rig.hold(lo, 5.0);
+        assert!(cmd > 0, "engine latched off (cmd 0) with a live target");
+        rig.assert_settled(lo, SETTLED_ERPM);
+    }
 }
 
 /// The small step that worked on the bench — kept so a fix to the large-step case
@@ -150,25 +214,42 @@ fn large_step_down_settles_and_does_not_latch_off() {
 #[test]
 fn small_step_down_settles() {
     let lo = target_for(0.10);
-    let mut rig = Rig::new();
+    for engine in ENGINES {
+        let mut rig = Rig::new(engine);
 
-    rig.hold(target_for(0.20), 3.0);
-    let cmd = rig.hold(lo, 5.0);
+        rig.hold(target_for(0.20), 3.0);
+        let cmd = rig.hold(lo, 5.0);
 
-    assert!(cmd > 0, "engine latched off (cmd 0) with a live target");
-    assert!(
-        rig.rpm().abs_diff(lo / POLE_PAIRS) < 100,
-        "did not settle at the 10% target: {} RPM (cmd {cmd})",
-        rig.rpm()
-    );
+        assert!(cmd > 0, "engine latched off (cmd 0) with a live target");
+        rig.assert_settled(lo, SETTLED_ERPM);
+    }
+}
+
+/// Full stick reaches `MAX_ERPM` on every engine (the eagle's slower one has only
+/// ~0.2% to spare) without the output passing `GOVERNOR_DSHOT_MAX` (checked in
+/// [`Rig::run`] on every tick).
+#[test]
+fn full_stick_reaches_max_erpm_within_the_ceiling() {
+    for engine in ENGINES {
+        let mut rig = Rig::new(engine);
+        rig.hold(MAX_ERPM, 5.0);
+        assert!(
+            rig.erpm as u32 + SETTLED_ERPM > MAX_ERPM,
+            "{} engine only reaches {} of {MAX_ERPM} eRPM",
+            rig.engine,
+            rig.erpm
+        );
+    }
 }
 
 /// A commanded stop must still stop the engine.
 #[test]
 fn zero_target_commands_stop() {
-    let mut rig = Rig::new();
-    rig.hold(target_for(0.40), 3.0);
-    assert_eq!(rig.hold(0, 1.0), 0, "zero target must command 0");
+    for engine in ENGINES {
+        let mut rig = Rig::new(engine);
+        rig.hold(target_for(0.40), 3.0);
+        assert_eq!(rig.hold(0, 1.0), 0, "zero target must command 0");
+    }
 }
 
 /// The spike filter must not be able to latch shut on a stale reading: once a
@@ -199,18 +280,16 @@ fn spike_filter_cannot_latch_on_stale_reading() {
 #[test]
 fn large_step_down_recovers_even_if_caller_reports_zero() {
     let lo = target_for(0.10);
-    let mut rig = Rig::new();
+    for engine in ENGINES {
+        let mut rig = Rig::new(engine);
 
-    rig.run(target_for(0.40), 3.0, true);
-    let cmd = rig.run(lo, 5.0, true);
+        rig.run(target_for(0.40), 3.0, true);
+        let cmd = rig.run(lo, 5.0, true);
 
-    assert!(
-        cmd > 0,
-        "governor latched off against a caller that reports zero on zero command"
-    );
-    assert!(
-        rig.rpm().abs_diff(lo / POLE_PAIRS) < 200,
-        "did not settle at the 10% target: {} RPM (cmd {cmd})",
-        rig.rpm()
-    );
+        assert!(
+            cmd > 0,
+            "governor latched off against a caller that reports zero on zero command"
+        );
+        rig.assert_settled(lo, 2 * SETTLED_ERPM);
+    }
 }
