@@ -43,13 +43,20 @@ To use it, copy `mcp.example.json` to `.mcp.json` at the repo root (Claude
 Code asks before starting it), then ask for `connect`. Connecting takes up to
 ~20 s (probe attach, RTT scan, the firmware's first reply); `connect` and the
 reattach after `build_and_flash` / `reset_target` retry every stage for 30 s
-(`timeout_s` up to 120) and report how long each took (`connect_timing`).
+(`timeout_s` up to 120) and report how long each took (`connect_timing`). When the
+board loses power or the probe goes, tools answer `link lost` and `connect` attaches
+again. `events` starts each link with a `link attached` note: events queued since boot,
+before the link was up, follow it.
+
+The firmware acknowledges a command once it is queued, so commands answer `requested`:
+the control loop may still refuse one (events 18, 63, 172, 178).
 
 **Engines are off limits by default.** `arm` and `set_throttle` refuse unless
 the server is started with `--dangerously-allow-motors` (add it to `args` in
 `.mcp.json` yourself, for a props-off session). Even then:
 
-- `arm` needs `props_off_confirmed: true`;
+- `arm` needs `props_off_confirmed: true`, and fails unless the firmware then reports
+  armed (the armed timer runs either way);
 - throttle is capped (`--max-throttle`, 30 %);
 - an armed timer (`--max-armed-s`, 60 s) commands throttle 0 and disarms unless
   `extend_armed` renews it;
