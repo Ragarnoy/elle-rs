@@ -101,6 +101,18 @@ fn print_report(r: &Report) {
         "  attitude_data: {} exact, {} mismatched, {} not checked (source sample may be unsynced or lost)",
         f.exact, f.mismatched, f.unchecked
     );
+    if let Some(m) = &r.mag_axes {
+        println!(
+            "  mag axes: log fed at {}°{}, what-if at {}°",
+            m.logged_deg.unwrap_or(0),
+            if m.logged_deg.is_none() {
+                " (no elle_mag_axes_deg entry: older log)"
+            } else {
+                ""
+            },
+            m.what_if_deg
+        );
+    }
     if let Some(cmp) = &r.comparison {
         println!(
             "\n  gyro reference: covers {:.0}% of the samples (needs straight-and-level stretches of {} s between manoeuvres)",

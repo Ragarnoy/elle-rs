@@ -1,5 +1,6 @@
-//! Minimal ULog reader: formats, subscriptions and data records, which is all
-//! the firmware writes (`crates/elle-ulog`). Every other record type is skipped.
+//! Minimal ULog reader: formats, info entries, subscriptions, data and dropout
+//! records, which is all the firmware writes (`crates/elle-ulog`). Every other
+//! record type is skipped.
 
 use std::collections::HashMap;
 
@@ -164,6 +165,8 @@ impl Series {
 #[derive(Debug, Default)]
 pub struct ULog {
     pub series: HashMap<String, Series>,
+    /// Info entries: the key as written ("int32_t elle_mag_axes_deg") → value.
+    pub info: HashMap<String, Vec<u8>>,
     /// Dropout records: milliseconds lost in each.
     pub dropouts: Vec<u16>,
     /// Each dropout's position among the file's data and dropout records
@@ -196,6 +199,11 @@ impl ULog {
                 b'F' => {
                     let (name, f) = Format::parse(std::str::from_utf8(body)?)?;
                     formats.insert(name, f);
+                }
+                b'I' if body.first().is_some_and(|&n| body.len() > usize::from(n)) => {
+                    let (key, value) = body[1..].split_at(usize::from(body[0]));
+                    let key = String::from_utf8_lossy(key).into_owned();
+                    log.info.insert(key, value.to_vec());
                 }
                 b'A' if body.len() >= 3 => {
                     let id = u16::from_le_bytes([body[1], body[2]]);
@@ -235,5 +243,13 @@ impl ULog {
     #[must_use]
     pub fn get(&self, name: &str) -> Option<&Series> {
         self.series.get(name)
+    }
+
+    /// The mag axis alignment the log's mag was fed with, degrees (proposal
+    /// 0010); `None` in logs from before it, which were fed at 0°.
+    #[must_use]
+    pub fn mag_axes_deg(&self) -> Option<i32> {
+        let v = self.info.get("int32_t elle_mag_axes_deg")?;
+        Some(i32::from_le_bytes(v.as_slice().try_into().ok()?))
     }
 }

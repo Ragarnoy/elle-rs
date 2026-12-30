@@ -136,6 +136,16 @@ pub struct DiffRow {
     pub max_deg: [f32; 3],
 }
 
+/// The mag axis what-if (`mag_axes_deg`), which is relative to the log.
+#[derive(Clone, Debug, Serialize)]
+pub struct MagAxes {
+    /// What the log was fed with, degrees (`elle_mag_axes_deg`; `None`: a log
+    /// from before the entry, fed at 0°).
+    pub logged_deg: Option<i32>,
+    /// What the what-if row ran, from the chip's own axes, degrees (0..360).
+    pub what_if_deg: f32,
+}
+
 #[derive(Clone, Debug, Serialize)]
 pub struct Report {
     pub log: String,
@@ -144,6 +154,7 @@ pub struct Report {
     pub coverage: CoverageReport,
     pub faithfulness: FaithfulnessReport,
     pub comparison: Option<Comparison>,
+    pub mag_axes: Option<MagAxes>,
     /// Why the replay cannot be trusted, if it cannot.
     pub problems: Vec<String>,
 }
@@ -251,6 +262,10 @@ pub fn analyse(
         coverage: (&replay.coverage).into(),
         faithfulness: (&f).into(),
         comparison,
+        mag_axes: opts.mag_axes_deg.map(|deg| MagAxes {
+            logged_deg: log.mag_axes_deg(),
+            what_if_deg: (log.mag_axes_deg().unwrap_or(0) as f32 + deg).rem_euclid(360.0),
+        }),
         problems,
     };
     Ok((report, replay))
