@@ -20,7 +20,10 @@ trap 'rm -rf "$work"' EXIT
 build() { # COMMIT OUTDIR
     rm -rf "$work/src"
     mkdir -p "$work/src" "$2"
-    git archive "$1" | tar -x -C "$work/src"
+    # --touch: `git archive` dates files by their commit, and cargo rebuilds by
+    # date. Without it the second build reuses the first one's crates, and two
+    # different commits can compare as identical.
+    git archive "$1" | tar -x --touch -C "$work/src"
     local bin
     for bin in eagle dart; do
         local main="$work/src/crates/elle-$bin/src/main.rs"
@@ -39,7 +42,8 @@ build() { # COMMIT OUTDIR
             (cd "$work/src/crates/elle-$bin" &&
                 RUSTC_BOOTSTRAP=1 RUSTFLAGS="-Zlocation-detail=none" \
                     CARGO_TARGET_DIR="$work/target" \
-                    cargo build --locked --release --quiet $features)
+                    cargo build --locked --release $features) >"$work/log" 2>&1 ||
+                { cat "$work/log" >&2; echo "elle-$bin $variant does not build at $1" >&2; exit 2; }
             cp "$work/target/thumbv8m.main-none-eabihf/release/$bin" "$2/$bin-$variant"
         done
     done
