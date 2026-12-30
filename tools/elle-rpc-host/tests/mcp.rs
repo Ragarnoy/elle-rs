@@ -47,6 +47,9 @@ fn esc_eeprom() -> Vec<u8> {
     e
 }
 
+/// The firmware's clock (`AonTimer`): Unix milliseconds.
+const CLOCK_MS: u64 = 1_798_000_000_000;
+
 type Shared = Arc<Mutex<Fc>>;
 
 fn key_is<E: Endpoint>(k: &VarKey) -> bool {
@@ -91,7 +94,7 @@ async fn run_fc(
                 }
             );
         } else if key_is::<GetTimeEndpoint>(&k) {
-            reply!(GetTimeEndpoint, 12_000_000u64);
+            reply!(GetTimeEndpoint, CLOCK_MS);
         } else if key_is::<GetStatusEndpoint>(&k) {
             let armed = fc.lock().unwrap().armed;
             reply!(
@@ -374,7 +377,9 @@ async fn reads_with_degrees_and_status() {
     assert_eq!(s["build"]["turn_comp"], json!("centripetal"));
     assert_eq!(s["build"]["accel_gate_g"], json!(null));
     assert_eq!(s["motors_allowed"], json!(false));
-    assert_eq!(s["uptime_s"], json!(12.0));
+    assert_eq!(s["clock_epoch_ms"], json!(CLOCK_MS));
+    let t = r.json("read", json!({"what": "time"})).await;
+    assert_eq!(t, json!({"clock_epoch_ms": CLOCK_MS}));
 }
 
 #[tokio::test]

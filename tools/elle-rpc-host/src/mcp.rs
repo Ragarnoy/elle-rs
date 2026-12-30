@@ -164,7 +164,8 @@ pub enum Source {
     MagCal,
     /// Level calibration mount offsets.
     LevelCal,
-    /// Firmware uptime, µs.
+    /// The firmware's clock, Unix ms. Every boot sets it back to the build
+    /// time, so it is not an uptime.
     Time,
     /// Firmware version.
     Version,
@@ -695,7 +696,7 @@ async fn read_source(client: &HostClient<WireError>, what: Source) -> Result<Val
         Source::Ulog => jv(&req::<GetULogInfoEndpoint>(client, &()).await?),
         Source::MagCal => jv(&req::<GetMagCalEndpoint>(client, &()).await?),
         Source::LevelCal => jv(&req::<GetLevelCalEndpoint>(client, &()).await?),
-        Source::Time => json!({ "uptime_us": req::<GetTimeEndpoint>(client, &()).await? }),
+        Source::Time => json!({ "clock_epoch_ms": req::<GetTimeEndpoint>(client, &()).await? }),
         Source::Version => jv(&req::<GetVersionEndpoint>(client, &()).await?),
         Source::Build => {
             let b = req::<GetBuildInfoEndpoint>(client, &()).await?;
@@ -1078,7 +1079,8 @@ impl ElleMcp {
     }
 
     #[tool(
-        description = "Whether the link is up, the firmware version and uptime, events \
+        description = "Whether the link is up, the firmware version and clock (Unix ms, set \
+        back to the build time at every boot: lower than before means a reboot), events \
         buffered, whether this server has the engines armed, and what the server allows."
     )]
     async fn link_status(&self) -> ToolResult {
@@ -1111,7 +1113,7 @@ impl ElleMcp {
                 j["build"] = b;
             }
             if let Ok(t) = read_source(&client, Source::Time).await {
-                j["uptime_s"] = json!(t["uptime_us"].as_f64().unwrap_or(0.0) / 1e6);
+                j["clock_epoch_ms"] = t["clock_epoch_ms"].clone();
             }
         }
         to_text(&j)
