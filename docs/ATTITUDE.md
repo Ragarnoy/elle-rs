@@ -73,7 +73,9 @@ compensation state, the build's modes) every second and on change. See
 `elle_control::imu_raw::Replayer` reproduces the firmware's angles **bit for bit** from
 any context on, in every mode (tests: `crates/elle-control/tests/imu_raw.rs`). Limits:
 
-- after a gap, exact again only from the next context (≤ 1 s);
+- after a gap, exact again only from the next context (≤ 1 s); captures from before
+  the mag was recorded with every context need a mag change since the gap too, so may
+  take one context more;
 - the filtered rates are not in the context: they converge within tens of ms;
 - a lost `imu_raw_fix` record changes the GNSS aid, so the replay may drift until the
   next context resets the compensation state.

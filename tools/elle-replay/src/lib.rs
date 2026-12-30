@@ -142,7 +142,7 @@ fn events(log: &ULog) -> Result<(Vec<Keyed>, Coverage)> {
         dropouts: log.dropouts.len(),
         ..Coverage::default()
     };
-    let mut ev = Vec::new();
+    let mut ev: Vec<Keyed> = Vec::new();
     // Each dropout marks the first imu_raw batch after it: anything lost in it
     // (a mag change, a context) applies from that batch on at the latest.
     let mut drops = log.dropout_order.iter().peekable();
@@ -199,6 +199,7 @@ fn events(log: &ULog) -> Result<(Vec<Keyed>, Coverage)> {
             ev.push((ctx.index, 0, Event::Ctx(ctx)));
         }
     }
+    let (mut last_mag, mut any_mag) = (None, false);
     if let Some(m) = log.get("imu_raw_mag") {
         for r in &m.records {
             let mag = Mag {
@@ -206,9 +207,31 @@ fn events(log: &ULog) -> Result<(Vec<Keyed>, Coverage)> {
                 t_us: m.u64(r, "timestamp"),
                 mag: (m.u8(r, "valid") != 0).then(|| m.f32s(r, "mag")),
             };
-            cov.mag_changes += 1;
+            // Also repeated with every context.
+            cov.mag_changes += u64::from(last_mag != Some(mag.mag));
+            last_mag = Some(mag.mag);
+            any_mag |= mag.mag.is_some();
             ev.push((mag.index, 1, Event::Mag(mag)));
         }
+    }
+    // A log without one mag reading flew 6-DOF throughout. Older captures say
+    // so once, at the start: repeat it with each context, or the replay would
+    // wait for a mag record after every gap.
+    if !any_mag {
+        let none = |(index, _, e): &Keyed| match e {
+            Event::Ctx(Ctx { t_us, .. }) => Some((
+                *index,
+                1,
+                Event::Mag(Mag {
+                    index: *index,
+                    t_us: *t_us,
+                    mag: None,
+                }),
+            )),
+            _ => None,
+        };
+        let nones: Vec<Keyed> = ev.iter().filter_map(none).collect();
+        ev.extend(nones);
     }
     // GNSS fixes: as the pipeline received them (turn compensation builds),
     // else from gnss_data by receive time, applied from the first sample read
@@ -311,8 +334,10 @@ pub fn replay_with(log: &ULog, specs: &[variants::Spec]) -> Result<Replay> {
             }
             Event::Mag(m) => {
                 rp.mag(&m);
-                mag = m.mag.map(Vector3::from);
-                mag_new = true;
+                let fed = m.mag.map(Vector3::from);
+                // A repeat (with a context) is not a new reading.
+                mag_new |= fed != mag;
+                mag = fed;
             }
             Event::Fix(f) => {
                 rp.fix(&f);
