@@ -22,6 +22,8 @@ use serde_json::{Value, json};
 #[derive(Default)]
 struct Fc {
     armed: bool,
+    /// Take `Arm` but stay disarmed, as the control loop does with throttle up.
+    refuse_arm: bool,
     throttle: u8,
     elevons: (i8, i8),
     pitch_cdeg: i16,
@@ -139,8 +141,9 @@ async fn run_fc(
                 }
             );
         } else if key_is::<ArmEndpoint>(&k) {
-            fc.lock().unwrap().armed = true;
             reply!(ArmEndpoint, ok);
+            let mut f = fc.lock().unwrap();
+            f.armed = !f.refuse_arm;
         } else if key_is::<DisarmEndpoint>(&k) {
             {
                 let mut f = fc.lock().unwrap();
@@ -588,6 +591,30 @@ async fn arming_needs_props_off_and_throttle_is_capped() {
     r.call("disarm", json!({})).await.unwrap();
     let f = r.fc.lock().unwrap();
     assert!(!f.armed && f.throttle == 0);
+}
+
+#[tokio::test]
+async fn an_arm_the_control_loop_refuses_is_not_reported_as_armed() {
+    let r = rig(motors(600)).await;
+    r.fc.lock().unwrap().refuse_arm = true;
+    let tx = r.events.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        tx.send((3, 18)).await.unwrap();
+    });
+    let e = r
+        .call("arm", json!({"props_off_confirmed": true}))
+        .await
+        .unwrap_err();
+    assert!(e.contains("NOT ARMED"), "{e}");
+    assert!(e.contains(elle_rpc_host::events::label(18)), "{e}");
+    let s = r.json("link_status", json!({})).await;
+    assert_eq!(s["armed"], json!(false));
+    // It could still arm late: the timer runs on, and disarms as ever.
+    assert_eq!(s["armed_by_server"], json!(true));
+    assert_eq!(r.fc.lock().unwrap().disarms, 0);
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(r.fc.lock().unwrap().disarms, 1);
 }
 
 #[tokio::test]

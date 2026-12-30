@@ -1,6 +1,6 @@
 //! TUI command parsing and execution
 
-use elle_rpc_host::esc;
+use elle_rpc_host::{arm, esc};
 use elle_rpc_icd::*;
 
 use super::state::EscView;
@@ -400,11 +400,14 @@ pub async fn execute(input: &str, client: &HostClient<WireError>) -> CommandResu
 }
 
 async fn cmd_arm(client: &HostClient<WireError>) -> CommandResult {
-    handle_ack(
-        timeout(CMD_TIMEOUT, client.send_resp::<ArmEndpoint>(&())).await,
-        "Arm",
-        "ARMED".into(),
-    )
+    let ack = timeout(CMD_TIMEOUT, client.send_resp::<ArmEndpoint>(&())).await;
+    match handle_ack(ack, "Arm", String::new()) {
+        CommandResult::Ok(_) => match arm::outcome(client).await {
+            arm::Outcome::Armed => CommandResult::Ok(arm::Outcome::Armed.text().into()),
+            o => CommandResult::Err(o.text().into()),
+        },
+        refused => refused,
+    }
 }
 
 /// `beep <1-5>`: DShot beep command on the engines (disarmed; plays once
@@ -571,7 +574,7 @@ async fn cmd_ulog_start(client: &HostClient<WireError>) -> CommandResult {
     handle_ack(
         timeout(CMD_TIMEOUT, client.send_resp::<StartULogEndpoint>(&())).await,
         "ULog start",
-        "ULog recording started".into(),
+        "ULog start requested (REC shows it running)".into(),
     )
 }
 
@@ -682,7 +685,7 @@ async fn cmd_ulog_erase(client: &HostClient<WireError>) -> CommandResult {
     handle_ack(
         timeout(ERASE_TIMEOUT, client.send_resp::<EraseULogEndpoint>(&())).await,
         "ULog erase",
-        "ULog flash erased".into(),
+        "ULog flash erase requested (refused while armed)".into(),
     )
 }
 
@@ -757,7 +760,7 @@ async fn cmd_autotune_start(
         timeout(CMD_TIMEOUT, client.send_resp::<StartAutotuneEndpoint>(&req)).await,
         "Autotune start",
         format!(
-            "Autotune started: {axis_name} relay={relay_deg}° cycles={cycles} rule={rule_name}"
+            "Autotune requested: {axis_name} relay={relay_deg}° cycles={cycles} rule={rule_name}"
         ),
     )
 }
@@ -780,7 +783,7 @@ async fn cmd_savepid(client: &HostClient<WireError>) -> CommandResult {
     handle_ack(
         timeout(CMD_TIMEOUT, client.send_resp::<StartAutotuneEndpoint>(&req)).await,
         "PID save",
-        "PID gains save requested".into(),
+        "PID gains save requested (refused while armed)".into(),
     )
 }
 
@@ -794,7 +797,7 @@ async fn cmd_clearpid(client: &HostClient<WireError>) -> CommandResult {
     handle_ack(
         timeout(CMD_TIMEOUT, client.send_resp::<StartAutotuneEndpoint>(&req)).await,
         "PID clear",
-        "PID gains cleared from flash (calibrations kept)".into(),
+        "PID gains clear requested (calibrations kept; refused while armed)".into(),
     )
 }
 
@@ -810,7 +813,7 @@ async fn cmd_mag_cal_clear(client: &HostClient<WireError>) -> CommandResult {
     handle_ack(
         timeout(CMD_TIMEOUT, client.send_resp::<ClearMagCalEndpoint>(&())).await,
         "Mag cal clear",
-        "Mag cal cleared (offsets zeroed)".into(),
+        "Mag cal clear requested (refused while armed)".into(),
     )
 }
 
@@ -838,7 +841,7 @@ async fn cmd_level_cal_start(client: &HostClient<WireError>) -> CommandResult {
     handle_ack(
         timeout(CMD_TIMEOUT, client.send_resp::<StartLevelCalEndpoint>(&())).await,
         "Level cal start",
-        "Level cal started — hold the aircraft still at its reference attitude (~3s)".into(),
+        "Level cal requested (refused while armed) — hold the aircraft still at its reference attitude (~3s)".into(),
     )
 }
 
@@ -846,7 +849,7 @@ async fn cmd_level_cal_clear(client: &HostClient<WireError>) -> CommandResult {
     handle_ack(
         timeout(CMD_TIMEOUT, client.send_resp::<ClearLevelCalEndpoint>(&())).await,
         "Level cal clear",
-        "Level cal cleared (attitude uncorrected)".into(),
+        "Level cal clear requested (refused while armed)".into(),
     )
 }
 

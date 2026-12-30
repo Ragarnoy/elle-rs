@@ -598,9 +598,11 @@ fn to_text(v: &Value) -> ToolResult {
     serde_json::to_string_pretty(v).map_err(|e| e.to_string())
 }
 
+/// The firmware acknowledges a command once it is queued, before its control
+/// loop has acted on (or refused) it: never more than "requested".
 fn ack(a: AckResp) -> ToolResult {
     if a.success {
-        Ok("ok".to_string())
+        Ok("requested".to_string())
     } else {
         Err(format!(
             "refused by the firmware (error code {})",
@@ -1108,7 +1110,8 @@ impl ElleMcp {
     #[tool(
         description = "Whether the link is up, the firmware version and clock (Unix ms, set \
         back to the build time at every boot: lower than before means a reboot), events \
-        buffered, whether this server has the engines armed, and what the server allows."
+        buffered, whether the firmware reports armed (`armed`), whether this server's armed \
+        timer is running (`armed_by_server`), and what the server allows."
     )]
     async fn link_status(&self) -> ToolResult {
         let held = self.inner.conn.lock().await.as_ref().map(Connected::alive);
@@ -1138,6 +1141,9 @@ impl ElleMcp {
             match read_source(&client, Source::Version).await {
                 Ok(v) => j["firmware_version"] = v,
                 Err(e) => j["error"] = json!(e),
+            }
+            if let Ok(s) = read_source(&client, Source::Status).await {
+                j["armed"] = s["armed"].clone();
             }
             // Older firmware has no build info: leave it out.
             if let Ok(b) = read_source(&client, Source::Build).await {
@@ -1449,7 +1455,8 @@ impl ElleMcp {
         description = "Arm the engines (props off only). Refused unless the server runs with \
         --dangerously-allow-motors and props_off_confirmed is true. Starts the armed timer: the \
         server commands throttle 0 and disarms when it expires (see link_status); \
-        `extend_armed` renews it."
+        `extend_armed` renews it. Fails unless the firmware then reports armed; the timer runs \
+        either way."
     )]
     async fn arm(&self, Parameters(r): Parameters<ArmReq>) -> ToolResult {
         if !self.inner.opts.allow_motors {
@@ -1471,7 +1478,9 @@ impl ElleMcp {
             g.task.abort();
         }
         let client = self.client().await?;
+        let since = self.inner.last_seq();
         ack(req::<ArmEndpoint>(&client, &()).await?)?;
+        let status = client.clone();
         let deadline = Arc::new(std::sync::Mutex::new(
             Instant::now() + self.inner.opts.max_armed,
         ));
@@ -1493,6 +1502,20 @@ impl ElleMcp {
             }
         });
         *self.inner.armed.lock().await = Some(ArmedGuard { deadline, task });
+        // The timer stays on whatever this says: a busy loop may arm late.
+        let outcome = crate::arm::outcome(&status).await;
+        if outcome != crate::arm::Outcome::Armed {
+            let why = self
+                .inner
+                .events_after(since, &crate::arm::REFUSED_EVENTS)
+                .into_iter()
+                .filter_map(|e| Some(format!(" Event {}: {}.", e.code?, e.label)))
+                .collect::<String>();
+            return Err(format!(
+                "{}.{why} The armed timer keeps running until `disarm`",
+                outcome.text()
+            ));
+        }
         Ok(format!(
             "armed; the server disarms in {:.0} s unless extend_armed",
             self.inner.opts.max_armed.as_secs_f64()
@@ -1517,7 +1540,7 @@ impl ElleMcp {
 
     #[tool(
         description = "Set engine throttle, percent. Needs --dangerously-allow-motors and \
-        an `arm` from this server; capped (see link_status)."
+        an `arm` from this server; capped (see link_status). Pure RPC builds; ignored with rpc-rc."
     )]
     async fn set_throttle(&self, Parameters(r): Parameters<ThrottleReq>) -> ToolResult {
         if !self.inner.opts.allow_motors {
@@ -2040,6 +2063,8 @@ impl ServerHandler for ElleMcp {
                 "Elle flight controller over the debug probe. Call `connect` first (RPC builds). \
              Use `read`, `sample`, `wait_for`, `events` and `wait_event` to run TEST_PLAN.md rows: \
              ask the operator for physical actions (tilt, switches, TX off), then verify. \
+             A command answers `requested` once queued; the control loop may still refuse it \
+             (events 18, 63, 172, 178): check `events` or `read`. \
              Engines are off limits unless link_status says motors_allowed; never spin engines \
              without the operator confirming props are off. ESC EEPROM writes (`esc_set`, \
              `esc_melody`, `esc_restore`) are off limits unless link_status says esc_write_allowed; take an \

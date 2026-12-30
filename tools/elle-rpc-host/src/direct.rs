@@ -4,8 +4,8 @@ use std::time::Duration;
 
 use anyhow::Result;
 use clap::Subcommand;
-use elle_rpc_host::esc;
 use elle_rpc_host::link::Link;
+use elle_rpc_host::{arm, esc};
 use elle_rpc_icd::*;
 use postcard_rpc::host_client::HostClient;
 use postcard_rpc::standard_icd::WireError;
@@ -376,7 +376,7 @@ pub async fn run(cmd: DirectCommand) -> Result<()> {
             println!(
                 "{}",
                 if ack.success {
-                    "ARMED"
+                    arm::outcome(client).await.text()
                 } else {
                     "Failed to arm"
                 }
@@ -508,7 +508,7 @@ pub async fn run(cmd: DirectCommand) -> Result<()> {
                 let ack =
                     timeout(CMD_TIMEOUT, client.send_resp::<ClearMagCalEndpoint>(&())).await??;
                 if ack.success {
-                    println!("Mag cal cleared (offsets zeroed)");
+                    println!("Mag cal clear requested (refused while armed)");
                 } else {
                     println!("Failed: {}", ack.error_code);
                 }
@@ -536,7 +536,7 @@ pub async fn run(cmd: DirectCommand) -> Result<()> {
                     timeout(CMD_TIMEOUT, client.send_resp::<StartLevelCalEndpoint>(&())).await??;
                 if ack.success {
                     println!(
-                        "Level cal started — hold the aircraft still at its reference attitude (~3s)"
+                        "Level cal requested (refused while armed) — hold the aircraft still at its reference attitude (~3s)"
                     );
                 } else {
                     println!("Failed: {}", ack.error_code);
@@ -546,7 +546,7 @@ pub async fn run(cmd: DirectCommand) -> Result<()> {
                 let ack =
                     timeout(CMD_TIMEOUT, client.send_resp::<ClearLevelCalEndpoint>(&())).await??;
                 if ack.success {
-                    println!("Level cal cleared (attitude uncorrected)");
+                    println!("Level cal clear requested (refused while armed)");
                 } else {
                     println!("Failed: {}", ack.error_code);
                 }
