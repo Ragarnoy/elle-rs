@@ -475,8 +475,8 @@ Flash `--no-default-features --features rpc-control,gnss`, launch TUI.
 |---|---------------------------|-------------------------------------------|------|
 | 1 | `mode stab`, `arm`        | Attitude controller active                | [ ]  |
 | 2 | `elevon 0 0`              | Setpoint near 0/0, PID corrections small  | [ ]  |
-| 3 | `elevon 50 0`             | Pitch setpoint ~12.5° (50% of 25°; eagle ~7.5°) | [ ]  |
-| 4 | `elevon 0 50`             | Roll setpoint ~22.5° (50% of 45°)         | [ ]  |
+| 3 | `elevon 50 50`            | Pitch setpoint ~12.5° (50% of 25°; eagle ~7.5°) | [ ]  |
+| 4 | `elevon -50 50`           | Roll setpoint ~22.5° (50% of 45°)         | [ ]  |
 | 5 | `elevon 0 0` → tilt board | PID corrections respond to attitude error | [ ]  |
 
 ---
@@ -570,9 +570,9 @@ Plot `autotune_status` fields:
 |---|--------------------------------------------|----------------------------------------|------|
 | 1 | system_status.loop_time_us: max            | < 5000 µs (5ms budget)                 | [ ]  |
 | 2 | system_status.loop_time_us: average        | < 5000 µs (comfortable margin)         | [ ]  |
-| 3 | controller.dt_us                           | ~12000, no gaps > 24000                | [ ]  |
+| 3 | controller.dt_us                           | ~5000, no gaps > 10000 while armed     | [ ]  |
 | 4 | controller.att_age_us                      | < 2000 (fresh attitude every tick)     | [ ]  |
-| 5 | During autotune: loop_time_us not elevated | < 12000 µs (no performance regression) | [ ]  |
+| 5 | During autotune: loop_time_us not elevated | < 5000 µs (no performance regression)  | [ ]  |
 
 ---
 
