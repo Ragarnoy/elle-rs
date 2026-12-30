@@ -40,7 +40,7 @@ or more files and degrades gracefully on older logs that lack newer messages:
 | Command | Shows |
 |---|---|
 | `list` | duration, armed time, mag change rate, which newer messages exist — use it to tell sessions and builds apart |
-| `summary` | armed intervals, mode share, event counts and timeline (labels from `ui.rs`), ULog dropouts |
+| `summary` | armed intervals, mode share, event counts and timeline (labels from `events.rs`), ULog dropouts |
 | `timing` | tick period and late ticks (> two periods) per 10 s, `loop_time_us` by armed/mode/engines, Core 1 load and FIFO backlogs |
 | `esc` | per-ESC replies / timeouts / corrupt replies / re-configurations, target-while-disarmed check, whether EDT (voltage) ever arrived |
 | `sensors` | mag and baro logged rate vs value-change rate, GNSS sats/fix, attitude ranges |
