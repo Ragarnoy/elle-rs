@@ -33,10 +33,14 @@ const THROTTLE_DEADZONE: u32 = 200; // RC values 0-200 = motors off
 const THROTTLE_START_POINT: u32 = 300; // RC value where motors start
 
 // Arming parameters
-/// RC throttle (0-2047) the stick must pass above before a return to zero thrust
-/// can arm (~30 %): arming takes a deliberate up-then-down, so a boot with the
-/// stick already low, a kill-switch release or a restored link never arms by
-/// itself. Arming itself happens only where the throttle curve gives zero thrust.
+/// RC throttle (0-2047) at which the stick counts as "high" (~30 %); a return to
+/// zero thrust then arms. Booting with the stick low doesn't arm. It is a level,
+/// not a movement: a stick still above it after a disarm, a restored link or
+/// a kill-switch release arms when lowered, and a kill engaged while disarmed keeps
+/// a "high" already seen, so its release can arm. In Manual the raw stick is
+/// compared; Stabilized and AltitudeHold compare the throttle curve's output, which
+/// gives a lower "high" and arms with thrust commanded just above the deadzone.
+/// See Known hazards in docs/OPERATIONS.md.
 pub const ARM_THROTTLE_HIGH_RAW: u16 = 614;
 pub const ARM_DURATION_MS: u32 = 2_000; // Hold at min for 2 seconds during init
 
