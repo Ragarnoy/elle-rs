@@ -201,8 +201,8 @@ pub(crate) async fn run_flight(fc: &mut FlightController<'static>, epoch_ms: u64
                         _ => {
                             elle_hardware::elle_event!(
                                 warn,
-                                elle_hardware::event::EVT_MAG_CAL_FAILED,
-                                "Mag cal flash save failed"
+                                elle_hardware::event::EVT_MAG_CAL_SAVE_FAILED,
+                                "Mag cal flash save failed (applied until reboot)"
                             );
                         }
                     }

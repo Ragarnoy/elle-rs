@@ -56,6 +56,9 @@ pub const fn label(code: u16) -> &'static str {
         61 => "Flash: ULog erase failed",
         62 => "Flash: ULog write timeout",
         63 => "Flash: command refused while armed (disarm first)",
+        64 => "Flash: stored setting rejected or unreadable, using default",
+        65 => "Flash: clear failed, the setting returns at the next boot",
+        66 => "Mag cal: flash save failed (in use until reboot)",
         // Supervisor (70–79)
         70 => "Supervisor: Core1 unhealthy",
         71 => "Supervisor: Core1 restored",

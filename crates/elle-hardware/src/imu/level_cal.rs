@@ -110,11 +110,16 @@ pub async fn load_from_flash() {
                     s.pitch_deg
                 );
             }
-            // Identity (a cleared cal) or invalid data: run uncorrected.
-            None => crate::elle_event!(
+            // The identity is what older firmware stored on "clear".
+            None if data == mount_to_bytes(&UnitQuaternion::identity()) => crate::elle_event!(
                 info,
                 event::EVT_LEVEL_CAL_LOAD_EMPTY,
-                "No level cal in flash"
+                "Level cal in flash is a cleared one"
+            ),
+            None => crate::elle_event!(
+                warn,
+                event::EVT_PROFILE_LOAD_FAILED,
+                "Level cal: invalid data in flash, running uncorrected"
             ),
         },
         Some(FlashResponse::LevelCalEmpty) => crate::elle_event!(
@@ -122,8 +127,16 @@ pub async fn load_from_flash() {
             event::EVT_LEVEL_CAL_LOAD_EMPTY,
             "No level cal in flash"
         ),
-        Some(_) => defmt::warn!("Level cal: unexpected flash response on load"),
-        None => defmt::warn!("Level cal: flash load timed out, running uncorrected"),
+        Some(_) => crate::elle_event!(
+            warn,
+            event::EVT_PROFILE_LOAD_FAILED,
+            "Level cal: flash load failed, running uncorrected"
+        ),
+        None => crate::elle_event!(
+            warn,
+            event::EVT_PROFILE_LOAD_FAILED,
+            "Level cal: flash load timed out, running uncorrected"
+        ),
     }
 }
 
@@ -147,12 +160,18 @@ pub async fn clear() {
     LEVEL_CALIBRATION_SIGNAL.signal(UnitQuaternion::identity());
     set_mount(None);
     let entry = ProfileEntry::LevelCal;
-    let _ = flash_round_trip(FlashRequest::ClearProfileEntry { entry }, SAVE_TIMEOUT).await;
-    crate::elle_event!(
-        info,
-        event::EVT_LEVEL_CAL_CLEARED,
-        "Level calibration cleared"
-    );
+    match flash_round_trip(FlashRequest::ClearProfileEntry { entry }, SAVE_TIMEOUT).await {
+        Some(FlashResponse::ProfileEntryCleared) => crate::elle_event!(
+            info,
+            event::EVT_LEVEL_CAL_CLEARED,
+            "Level calibration cleared"
+        ),
+        _ => crate::elle_event!(
+            warn,
+            event::EVT_PROFILE_CLEAR_FAILED,
+            "Level calibration not cleared from flash (returns at the next boot)"
+        ),
+    }
 }
 
 /// Handle a finished calibration from Core1, if there is one: update status and

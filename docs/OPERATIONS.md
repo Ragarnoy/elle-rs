@@ -397,6 +397,9 @@ when built with `defmt-logging`.
 | 50 / 51 | First CRSF frame / CRSF UART error |
 | 61 / 62 | ULog flash erase failed / flash write timeout |
 | 63 | Flash write refused while armed |
+| 64 | A stored setting (PID gains, mag cal or level cal) was rejected or could not be read at boot: running on its default. The setting with no loaded / nothing-saved event (102/103, 115/116, 157/158) is the one; the dart never loads PID gains |
+| 65 | Clearing a stored setting (`clearpid`, `mag cal clear`, `level cal clear`) failed: it is still in flash and returns at the next boot |
+| 66 | Mag cal could not be saved to flash: in use until reboot |
 | 70 / 71 | Core 1 (IMU) unhealthy / restored |
 | 80 | Attitude data stale: a sample older than 100 ms, or the held sample expired after 20 ms with no new one (attitude control falls back to the sticks until the IMU returns) |
 | 81 | ULog auto-started on SD (flight mode) |

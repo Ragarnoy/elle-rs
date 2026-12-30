@@ -418,8 +418,9 @@ impl<'a> SequentialFlashManager<'a> {
         result.is_ok()
     }
 
-    /// Load a value from flash map storage by key, returning up to `N` bytes.
-    async fn load_from_map<const N: usize>(&mut self, key: u8) -> Option<[u8; N]> {
+    /// Load an `N`-byte value from flash map storage by key. `Ok(None)` when the
+    /// key is absent, `Err` when it can't be read or has another size.
+    async fn load_from_map<const N: usize>(&mut self, key: u8) -> Result<Option<[u8; N]>, ()> {
         let flash = self.take_flash();
         let cache = self.map_cache.take().expect("map cache already taken");
         let config = MapConfig::new(PROFILE_FLASH_START..PROFILE_FLASH_END);
@@ -434,7 +435,7 @@ impl<'a> SequentialFlashManager<'a> {
             Ok(Some(slice)) if slice.len() == N => {
                 let mut out = [0u8; N];
                 out.copy_from_slice(slice);
-                Some(out)
+                Ok(Some(out))
             }
             Ok(Some(slice)) => {
                 warn!(
@@ -443,12 +444,12 @@ impl<'a> SequentialFlashManager<'a> {
                     slice.len(),
                     N
                 );
-                None
+                Err(())
             }
-            Ok(None) => None,
+            Ok(None) => Ok(None),
             Err(e) => {
                 warn!("Flash: key {} load failed: {:?}", key, Debug2Format(&e));
-                None
+                Err(())
             }
         };
 
@@ -486,14 +487,15 @@ impl<'a> SequentialFlashManager<'a> {
     /// Load PID profile from flash map storage
     async fn load_pid_profile_internal(&mut self) -> FlashResponse {
         match self.load_from_map::<32>(ProfileEntry::Pid.key()).await {
-            Some(data) => {
+            Ok(Some(data)) => {
                 info!("Flash: PID profile loaded");
                 FlashResponse::PidProfileLoaded { data }
             }
-            None => {
+            Ok(None) => {
                 info!("Flash: No PID profile stored");
                 FlashResponse::PidProfileEmpty
             }
+            Err(()) => FlashResponse::ProfileEntryLoadFailed,
         }
     }
 
@@ -514,14 +516,15 @@ impl<'a> SequentialFlashManager<'a> {
     /// Load mag calibration offsets from flash map storage (key=2, 12 bytes)
     async fn load_mag_cal_internal(&mut self) -> FlashResponse {
         match self.load_from_map::<12>(ProfileEntry::MagCal.key()).await {
-            Some(data) => {
+            Ok(Some(data)) => {
                 info!("Flash: Mag cal loaded");
                 FlashResponse::MagCalLoaded { data }
             }
-            None => {
+            Ok(None) => {
                 info!("Flash: No mag cal stored");
                 FlashResponse::MagCalEmpty
             }
+            Err(()) => FlashResponse::ProfileEntryLoadFailed,
         }
     }
 
@@ -542,14 +545,15 @@ impl<'a> SequentialFlashManager<'a> {
     /// Load the level-cal mount quaternion from flash map storage (key=3, 16 bytes)
     async fn load_level_cal_internal(&mut self) -> FlashResponse {
         match self.load_from_map::<16>(ProfileEntry::LevelCal.key()).await {
-            Some(data) => {
+            Ok(Some(data)) => {
                 info!("Flash: Level cal loaded");
                 FlashResponse::LevelCalLoaded { data }
             }
-            None => {
+            Ok(None) => {
                 info!("Flash: No level cal stored");
                 FlashResponse::LevelCalEmpty
             }
+            Err(()) => FlashResponse::ProfileEntryLoadFailed,
         }
     }
 

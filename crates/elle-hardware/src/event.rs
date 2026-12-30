@@ -110,6 +110,13 @@ pub(crate) const EVT_FLASH_ULOG_WRITE_TIMEOUT: u16 = 62;
 /// A flash-writing command arrived while armed and was refused: flash writes
 /// pause Core 1 and block Core 0 (DShot included).
 pub const EVT_FLASH_REFUSED_ARMED: u16 = 63;
+/// A stored setting (PID gains, mag cal or level cal) was rejected, unreadable or
+/// timed out at boot: running on its default.
+pub const EVT_PROFILE_LOAD_FAILED: u16 = 64;
+/// A stored setting was not removed from flash: it comes back at the next boot.
+pub const EVT_PROFILE_CLEAR_FAILED: u16 = 65;
+/// Mag cal flash save failed: in use until reboot (the 110–119 block is full).
+pub const EVT_MAG_CAL_SAVE_FAILED: u16 = 66;
 
 // Supervisor / system (70–79)
 pub const EVT_CORE1_UNHEALTHY: u16 = 70;

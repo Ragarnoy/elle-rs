@@ -357,16 +357,19 @@ pub(crate) async fn run_rpc(fc: &mut FlightController<'static>, epoch_ms: u64) -
                     // Stop recording first
                     ULOG_ENABLED.store(false, Ordering::Release);
                     FLASH_REQUEST_SIGNAL.signal(FlashRequest::EraseULog);
-                    let _ = FLASH_RESPONSE_SIGNAL.wait().await;
+                    let response = FLASH_RESPONSE_SIGNAL.wait().await;
                     // Reset ULog transfer state
                     ULOG_STATE.store(ULogState::Idle as u8, Ordering::Release);
                     ULOG_OFFSET.store(0, Ordering::Release);
                     ULOG_ITEM_LEN.store(0, Ordering::Release);
-                    elle_hardware::elle_event!(
-                        info,
-                        elle_hardware::event::EVT_ULOG_ERASED,
-                        "ULog: flash erased"
-                    );
+                    // The flash manager reports a failure itself (event 61).
+                    if matches!(response, FlashResponse::ULogEraseSuccess) {
+                        elle_hardware::elle_event!(
+                            info,
+                            elle_hardware::event::EVT_ULOG_ERASED,
+                            "ULog: flash erased"
+                        );
+                    }
                 }
                 RpcCommand::StartAutotune {
                     axis,
@@ -455,18 +458,28 @@ pub(crate) async fn run_rpc(fc: &mut FlightController<'static>, epoch_ms: u64) -
                         entry: elle_config::profile::ProfileEntry::MagCal,
                     });
                     let save_timeout = Timer::after(FLASH_WRITE_TIMEOUT);
-                    let _ =
+                    let cleared = matches!(
                         embassy_futures::select::select(FLASH_RESPONSE_SIGNAL.wait(), save_timeout)
-                            .await;
+                            .await,
+                        embassy_futures::select::Either::First(FlashResponse::ProfileEntryCleared)
+                    );
                     // Signal zero offsets to IMU
                     elle_hardware::imu::MAG_CALIBRATION_SIGNAL.signal((0.0, 0.0, 0.0));
                     rpc_app::MAG_CAL_STATUS.store(rpc_app::MAG_CAL_UNCALIBRATED, Ordering::Relaxed);
                     rpc_app::MAG_CAL_OFFSET.lock(|c| c.set((0.0, 0.0, 0.0)));
-                    elle_hardware::elle_event!(
-                        info,
-                        elle_hardware::event::EVT_MAG_CAL_CLEARED,
-                        "Mag calibration cleared"
-                    );
+                    if cleared {
+                        elle_hardware::elle_event!(
+                            info,
+                            elle_hardware::event::EVT_MAG_CAL_CLEARED,
+                            "Mag calibration cleared"
+                        );
+                    } else {
+                        elle_hardware::elle_event!(
+                            warn,
+                            elle_hardware::event::EVT_PROFILE_CLEAR_FAILED,
+                            "Mag calibration not cleared from flash (returns at the next boot)"
+                        );
+                    }
                 }
                 RpcCommand::StartLevelCal => {
                     if fc.is_armed() {
@@ -812,8 +825,8 @@ pub(crate) async fn run_rpc(fc: &mut FlightController<'static>, epoch_ms: u64) -
                         _ => {
                             elle_hardware::elle_event!(
                                 warn,
-                                elle_hardware::event::EVT_MAG_CAL_FAILED,
-                                "Mag cal flash save failed"
+                                elle_hardware::event::EVT_MAG_CAL_SAVE_FAILED,
+                                "Mag cal flash save failed (applied until reboot)"
                             );
                         }
                     }

@@ -249,7 +249,11 @@ pub(crate) async fn clear_pid_from_flash() {
             info!("PID profile cleared from flash");
         }
         _ => {
-            warn!("PID profile clear failed or timed out");
+            elle_hardware::elle_event!(
+                warn,
+                elle_hardware::event::EVT_PROFILE_CLEAR_FAILED,
+                "PID profile clear failed or timed out"
+            );
         }
     }
 }

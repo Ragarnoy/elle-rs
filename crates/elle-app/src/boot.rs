@@ -109,7 +109,11 @@ pub async fn run(pwm: PwmOutputs<'static>, watchdog: Watchdog<'static>, epoch_ms
                         "PID profile loaded from flash"
                     );
                 } else {
-                    warn!("PID profile: invalid data in flash, using defaults");
+                    elle_hardware::elle_event!(
+                        warn,
+                        elle_hardware::event::EVT_PROFILE_LOAD_FAILED,
+                        "PID profile: invalid data in flash, using defaults"
+                    );
                 }
             }
             embassy_futures::select::Either::First(FlashResponse::PidProfileEmpty) => {
@@ -121,10 +125,18 @@ pub async fn run(pwm: PwmOutputs<'static>, watchdog: Watchdog<'static>, epoch_ms
                 );
             }
             embassy_futures::select::Either::First(_) => {
-                warn!("Core0: Unexpected flash response for PID load");
+                elle_hardware::elle_event!(
+                    warn,
+                    elle_hardware::event::EVT_PROFILE_LOAD_FAILED,
+                    "PID profile: flash load failed, using defaults"
+                );
             }
             embassy_futures::select::Either::Second(_) => {
-                warn!("Core0: PID profile load timeout, using defaults");
+                elle_hardware::elle_event!(
+                    warn,
+                    elle_hardware::event::EVT_PROFILE_LOAD_FAILED,
+                    "PID profile load timeout, using defaults"
+                );
             }
         }
     }
@@ -171,10 +183,21 @@ pub async fn run(pwm: PwmOutputs<'static>, watchdog: Watchdog<'static>, epoch_ms
                         elle_hardware::event::EVT_MAG_CAL_LOADED,
                         "Mag cal loaded from flash"
                     );
+                } else if ox == 0.0 && oy == 0.0 && oz == 0.0 {
+                    // What older firmware stored on "clear".
+                    elle_hardware::elle_event!(
+                        info,
+                        elle_hardware::event::EVT_MAG_CAL_LOAD_EMPTY,
+                        "Mag cal in flash is a cleared one"
+                    );
                 } else {
-                    warn!(
+                    elle_hardware::elle_event!(
+                        warn,
+                        elle_hardware::event::EVT_PROFILE_LOAD_FAILED,
                         "Mag cal: invalid data in flash ({}, {}, {}), ignoring",
-                        ox, oy, oz
+                        ox,
+                        oy,
+                        oz
                     );
                 }
             }
@@ -187,10 +210,18 @@ pub async fn run(pwm: PwmOutputs<'static>, watchdog: Watchdog<'static>, epoch_ms
                 );
             }
             embassy_futures::select::Either::First(_) => {
-                warn!("Core0: Unexpected flash response for mag cal load");
+                elle_hardware::elle_event!(
+                    warn,
+                    elle_hardware::event::EVT_PROFILE_LOAD_FAILED,
+                    "Mag cal: flash load failed, using zero offsets"
+                );
             }
             embassy_futures::select::Either::Second(_) => {
-                warn!("Core0: Mag cal load timeout, using zero offsets");
+                elle_hardware::elle_event!(
+                    warn,
+                    elle_hardware::event::EVT_PROFILE_LOAD_FAILED,
+                    "Mag cal load timeout, using zero offsets"
+                );
             }
         }
     }

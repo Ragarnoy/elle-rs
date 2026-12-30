@@ -111,6 +111,9 @@ pub enum FlashResponse {
     PidProfileSaveFailed,
     ProfileEntryCleared,
     ProfileEntryClearFailed,
+    /// A stored entry could not be read, or has the wrong size (an absent one is
+    /// `PidProfileEmpty` and so on)
+    ProfileEntryLoadFailed,
     PidProfileLoaded {
         data: [u8; 32],
     },
