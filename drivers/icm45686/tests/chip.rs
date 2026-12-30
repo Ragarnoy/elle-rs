@@ -1,7 +1,8 @@
 //! The driver against a simulated ICM-45686: registers with their reset
 //! values, indirect access, the FIFO and the latched INT1. The simulation knows
 //! what the driver's sources say, so these tests prove the driver follows them,
-//! not that they describe the silicon.
+//! not that they describe the silicon. Addresses and bits are literals here, so
+//! a typo in the driver's constants can't be on both sides.
 
 use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
@@ -9,7 +10,7 @@ use std::rc::Rc;
 
 use embedded_hal::delay::DelayNs;
 use embedded_hal::spi::{ErrorKind, ErrorType, Operation, SpiDevice};
-use icm45686::{Error, Icm45686, RATE_HZ, Sample, regs};
+use icm45686::{Error, Icm45686, RATE_HZ, Sample};
 
 #[derive(Default)]
 struct Chip {
@@ -37,6 +38,14 @@ struct Chip {
     bus_dead: bool,
     reset_hangs: bool,
     status_extra: u8,
+    /// Threshold in effect: taken over when the high byte is written.
+    threshold: usize,
+    /// Until then the identity and every other register read as 0.
+    busy_until: u64,
+    /// A sample arrives right after the count has been read.
+    late_sample: bool,
+    /// Undocumented bit of 0x20, read-only and set.
+    reserved_bit: bool,
 }
 
 impl Chip {
@@ -53,12 +62,13 @@ impl Chip {
         self.regs.clear();
         self.iregs.clear();
         // Open drain, as reported after a reset.
-        self.regs.insert(regs::INT1_CONFIG2, 0x04);
+        self.regs.insert(0x18, 0x04);
         // Other bits of the filter registers must survive the driver.
-        self.iregs.insert(regs::GYRO_SRC_CTRL, 0b1001_1011);
-        self.iregs.insert(regs::ACCEL_SRC_CTRL, 0b1010_1000);
+        self.iregs.insert(0xA4A6, 0b1001_1011);
+        self.iregs.insert(0xA57B, 0b1010_1000);
         self.fifo.clear();
         self.int1 = false;
+        self.threshold = 0;
         self.started_at = None;
     }
     fn reg(&self, r: u8) -> u8 {
@@ -70,17 +80,22 @@ impl Chip {
             return;
         }
         match r {
-            regs::REG_MISC2 if v & regs::SOFT_RESET != 0 => {
+            0x7F if v & 0x02 != 0 => {
                 self.reset();
+                self.busy_until = self.now_ns + 3_500_000;
                 if self.reset_hangs {
                     self.regs.insert(r, v);
                 }
             }
-            regs::FIFO_CONFIG2 if v & regs::FIFO_FLUSH != 0 => {
+            0x20 if v & 0x80 != 0 => {
                 self.fifo.clear();
-                self.regs.insert(r, v & !regs::FIFO_FLUSH);
+                self.regs.insert(r, v & !0x80);
             }
-            regs::FIFO_CONFIG0 => {
+            0x1F => {
+                self.regs.insert(r, v);
+                self.threshold = usize::from(self.reg(0x1E)) | usize::from(v) << 8;
+            }
+            0x1D => {
                 let old = self.reg(r);
                 assert!(
                     v & 0x3F == old & 0x3F || old >> 6 == 0,
@@ -88,8 +103,8 @@ impl Chip {
                 );
                 self.regs.insert(r, v);
             }
-            regs::PWR_MGMT0 => {
-                self.started_at = (v == regs::PWR_LOW_NOISE).then_some(self.now_ns);
+            0x10 => {
+                self.started_at = (v == 0x0F).then_some(self.now_ns);
                 self.regs.insert(r, v);
             }
             _ => {
@@ -98,7 +113,7 @@ impl Chip {
         }
     }
     fn on(&self) -> bool {
-        self.reg(regs::FIFO_CONFIG3) == 0x07 && self.reg(regs::FIFO_CONFIG0) >> 6 == 2
+        self.reg(0x21) == 0x07 && self.reg(0x1D) >> 6 == 2
     }
     fn sample(&mut self, accel: [i16; 3], gyro: [i16; 3], temp: i8) {
         assert!(self.on(), "a sample needs a running FIFO");
@@ -112,11 +127,10 @@ impl Chip {
         self.int1 |= self.threshold();
     }
     fn threshold(&self) -> bool {
-        let at = u16::from_le_bytes([self.reg(0x1E), self.reg(0x1F)]);
-        self.reg(regs::INT1_CONFIG0) & regs::INT_FIFO_THRESHOLD != 0
-            && self.reg(regs::FIFO_CONFIG2) & regs::FIFO_AT_LEAST != 0
-            && at > 0
-            && self.fifo.len() >= usize::from(at)
+        self.reg(0x16) & 0x02 != 0
+            && self.reg(0x20) & 0x08 != 0
+            && self.threshold > 0
+            && self.fifo.len() >= self.threshold
     }
     fn ireg_gap_ok(&mut self) {
         assert!(
@@ -131,8 +145,8 @@ impl Chip {
             return;
         }
         let reg = buf[0] & 0x7F;
-        if buf[0] & regs::READ == 0 {
-            if reg == regs::IREG_ADDR {
+        if buf[0] & 0x80 == 0 {
+            if reg == 0x7C {
                 self.ireg_gap_ok();
                 self.ireg_addr = u16::from_be_bytes([buf[1], buf[2]]);
                 if let Some(&v) = buf.get(3) {
@@ -147,18 +161,27 @@ impl Chip {
             }
             return;
         }
+        if self.now_ns < self.busy_until {
+            assert!(
+                self.busy_until - self.now_ns <= 2_500_000,
+                "read within 1 ms of a reset"
+            );
+            buf[1..].fill(0);
+            return;
+        }
         match reg {
-            regs::WHO_AM_I => buf[1] = self.id,
-            regs::WHO_AM_I_426XX => buf[1] = self.id_426xx,
-            regs::IREG_DATA => {
+            0x20 => buf[1] = self.reg(0x20) | u8::from(self.reserved_bit) << 5,
+            0x72 => buf[1] = self.id,
+            0x75 => buf[1] = self.id_426xx,
+            0x7E => {
                 self.ireg_gap_ok();
                 buf[1] = self.iregs.get(&self.ireg_addr).copied().unwrap_or(0);
             }
-            regs::INT1_STATUS0 => {
+            0x19 => {
                 buf[1] = u8::from(self.int1) << 1 | self.status_extra;
                 self.int1 = self.level_int && self.threshold();
             }
-            regs::FIFO_COUNT => {
+            0x12 => {
                 self.count_reads += 1;
                 let real = self.count_override.unwrap_or(self.fifo.len() as u16);
                 let n = match self.stale_count {
@@ -166,8 +189,12 @@ impl Chip {
                     _ => real,
                 };
                 buf[1..3].copy_from_slice(&n.to_le_bytes());
+                if self.late_sample && self.count_reads.is_multiple_of(2) {
+                    self.late_sample = false;
+                    self.sample([7, 0, 0], [0; 3], 0);
+                }
             }
-            regs::FIFO_DATA => {
+            0x14 => {
                 let f = self.fifo.pop_front().unwrap_or([0xFF; 16]);
                 buf[1..17].copy_from_slice(&f);
             }
@@ -255,6 +282,35 @@ fn every_setting_is_read_back() {
             other => panic!("{reg:#x}: {other:?}"),
         }
     }
+}
+
+/// Linux sets the FIFO bit last, and PX4 changes the depth in bypass only.
+#[test]
+fn the_fifo_restarts_in_the_documented_order() {
+    let (mut d, bus) = ready();
+    bus.0.borrow_mut().writes.clear();
+    d.reset_fifo().unwrap();
+    let want = [
+        (0x21, 0x00),
+        (0x1D, 0x1F),
+        (0x20, 0x88),
+        (0x1E, 1),
+        (0x1F, 0),
+        (0x1D, 0x9F),
+        (0x21, 0x06),
+        (0x21, 0x07),
+    ];
+    assert_eq!(bus.0.borrow().writes, want);
+}
+
+#[test]
+fn an_undocumented_bit_neither_fails_the_boot_nor_is_cleared() {
+    let (mut d, mut bus) = with(Chip {
+        reserved_bit: true,
+        ..Chip::new()
+    });
+    d.init(&mut bus).unwrap();
+    assert!(bus.0.borrow().writes.contains(&(0x20, 0xA8)));
 }
 
 #[test]
@@ -368,6 +424,21 @@ fn every_sample_is_read_at_its_own_interrupt() {
     }
 }
 
+/// A sample that arrives while another is read must raise INT1 again, or it
+/// waits for the next one.
+#[test]
+fn a_sample_during_a_read_keeps_int1_high() {
+    let (mut d, bus) = ready();
+    let mut c = bus.0.borrow_mut();
+    c.sample([1, 0, 0], [0; 3], 0);
+    c.count_reads = 0;
+    c.late_sample = true;
+    drop(c);
+    assert!(!d.read_sample().unwrap().unwrap().1);
+    assert!(bus.0.borrow().int1);
+    one(&mut d);
+}
+
 #[test]
 fn a_stale_first_count_is_ignored() {
     let (mut d, bus) = ready();
@@ -386,13 +457,16 @@ fn a_stale_first_count_is_ignored() {
 #[test]
 fn an_overflow_is_reported_and_a_flush_recovers() {
     let (mut d, bus) = ready();
-    for _ in 0..480 {
+    for _ in 0..479 {
         bus.0.borrow_mut().sample([0; 3], [0; 3], 0);
     }
+    one(&mut d);
+    bus.0.borrow_mut().sample([0; 3], [0; 3], 0);
+    bus.0.borrow_mut().sample([0; 3], [0; 3], 0);
     assert_eq!(d.read_sample(), Err(Error::FifoOverflow));
     d.reset_fifo().unwrap();
     assert_eq!(d.read_sample(), Ok(None));
-    bus.0.borrow_mut().status_extra = regs::INT_FIFO_FULL;
+    bus.0.borrow_mut().status_extra = 0x01;
     assert_eq!(d.read_sample(), Err(Error::FifoOverflow));
     bus.0.borrow_mut().status_extra = 0;
     bus.0.borrow_mut().sample([0; 3], [0; 3], 0);
@@ -472,6 +546,8 @@ fn an_invalid_gyro_holds_the_last_rate_for_50_ms_only() {
         Err(Error::GyroInvalid),
         "nothing to hold yet"
     );
+    send([500, 0, 0]);
+    one(&mut d);
     send([1000, 0, 0]);
     let good = one(&mut d).gyro;
     for _ in 0..RATE_HZ / 20 {
@@ -486,6 +562,17 @@ fn an_invalid_gyro_holds_the_last_rate_for_50_ms_only() {
     assert!(one(&mut d).gyro.unwrap().0 > good.unwrap().0);
     send(bad);
     one(&mut d);
+}
+
+/// After a flush nobody knows how old the last rate is.
+#[test]
+fn a_flush_ends_the_hold() {
+    let (mut d, bus) = ready();
+    bus.0.borrow_mut().sample([0; 3], [8192, 0, 0], 0);
+    one(&mut d);
+    d.reset_fifo().unwrap();
+    bus.0.borrow_mut().sample([0; 3], [i16::MIN; 3], 0);
+    assert_eq!(d.read_sample(), Err(Error::GyroInvalid));
 }
 
 #[test]

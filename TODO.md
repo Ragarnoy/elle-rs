@@ -6,7 +6,7 @@ Open work only — finished work is in git history. Current behaviour is documen
 
 When proposing new event codes, take one no constant in
 `crates/elle-hardware/src/event.rs` uses: that file is the source, and the compiler
-does not catch a duplicate. The highest today is 180; 180–189 is the board-revision block (proposal
+does not catch a duplicate. The highest today is 183 (181 is reserved); 180–189 is the board-revision block (proposal
 0013), so **179 and 190 and up are free**. Below
 that, 19 is reserved by proposal 0009, and 32, 60 and 82 are retired. Flash MapStorage keys 1–3 are taken (PID,
 mag cal, level cal) and `MAP_KEY_SLOTS = 4`, so a new key means raising it.

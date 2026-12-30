@@ -79,6 +79,9 @@ A rev B board (2 MB flash, two IMUs, GNSS on a cable) needs a `board-rev-b` buil
 in `-B`. That build **cannot arm** yet (event 180). The status and the open decisions are in
 proposal [0013](changes/0013-board-rev-b.md).
 
+- **No double-tap calibration.** Start a mag or level calibration over RPC.
+- **Read the sensors as unproven.** The IMU driver has never run on a board, and the barometer
+  has no driver yet (event 44 at boot is expected).
 - **Never flash a rev A build on a rev B board.** Its settings and log addresses lie past the
   end of the chip, and a save or an erase may overwrite the program.
 - **Don't plug a bought GPS cable into J10 without checking every wire.** As drawn, J10 is not in
@@ -519,5 +522,7 @@ when built with `defmt-logging`.
 | 177 | ESC settings write committed and read back identical |
 | 178 | Flash command (PID save, calibration, ULog peek/erase) or level cal refused: this is an ESC-config boot (exit it first) |
 | 180 | Arming locked: a `board-rev-b` build, whose bench gates have not passed (proposal 0013). Sent at boot and at every refused arm |
+| 182 | IMU sample rate more than 3 % off, or no samples: the boot stops there (rev B) |
+| 183 | The second IMU (U6) did not answer at boot. Nothing uses it yet (rev B) |
 
 Codes 32, 60 and 82 are retired and never sent.

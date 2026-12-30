@@ -112,15 +112,17 @@ jobs:
         run: cargo test --locked -p elle-control --target x86_64-unknown-linux-gnu
       - name: elle-control tests (dart)
         run: cargo test --locked -p elle-control --target x86_64-unknown-linux-gnu --features platform-dart
-      - name: elle-control tests (rev B, nothing can arm)
-        run: cargo test --locked -p elle-control --target x86_64-unknown-linux-gnu --features board-rev-b --test board_rev_b
+      - name: elle-control tests (rev B, nothing can arm, 800 Hz IMU)
+        run: >-
+          cargo test --locked -p elle-control --target x86_64-unknown-linux-gnu --features board-rev-b
+          --test board_rev_b --test attitude --test imu_raw --test imu_rate
       - name: elle-nav tests
         run: cargo test --locked -p elle-nav --target x86_64-unknown-linux-gnu
       - name: elle-ulog tests
         run: cargo test --locked -p elle-ulog --target x86_64-unknown-linux-gnu
       - name: Sensor driver tests
         run: |
-          cargo test --locked -p mmc5616wa -p sam-m10q --target x86_64-unknown-linux-gnu
+          cargo test --locked -p mmc5616wa -p sam-m10q -p icm45686 --target x86_64-unknown-linux-gnu
           # The example needs dev-dependencies the vendored fork doesn't have.
           cargo test --locked -p bmp390 --lib --features sync --target x86_64-unknown-linux-gnu
           cargo test --locked -p bmp390 --doc --features sync --target x86_64-unknown-linux-gnu

@@ -45,7 +45,7 @@ Cargo workspace:
 - **`crates/elle-ulog/`** — `no_std` ULog encoder
 - **`crates/elle-error/`** — error types
 - **`crates/elle-nav/`** — navigation, hardware-independent and host-tested: home frame (sguaba NED), estimator, L1 guidance. Runs in **observation mode** only (logged, never applied); see [`docs/NAVIGATION_PLAN.md`](docs/NAVIGATION_PLAN.md)
-- **`drivers/`** — vendored sensor drivers: `mmc5616wa` (mag), `sam-m10q` (GNSS), `bmp390` (baro, local fork patched over crates.io)
+- **`drivers/`** — vendored sensor drivers: `mmc5616wa` (mag), `sam-m10q` (GNSS), `icm45686` (rev B IMU), `bmp390` (baro, local fork patched over crates.io)
 - **`tools/elle-rpc-host/`** — host CLI (TUI dashboard + `direct` commands) and `elle mcp`, an MCP server on stdio that holds the probe for an agent (engines only with `--dangerously-allow-motors`; see its README)
 - **`tools/elle-replay/`** — replays an `imu-raw-log` ULog through the firmware's attitude pipeline on the host and checks it reproduces the logged attitude exactly (`elle-replay LOG.ulg [--csv out.csv] [--compare] [--mag-axes DEG] [--json]`; `report.rs` holds the analysis as a value, which `--json` prints and `elle mcp`'s `replay` tool reads). `--compare` also runs Madgwick, Mahony and VQF from uf-ahrs with and without turn compensation and accel gating on the same inputs, and scores all of them against a gyro-only reference through turns (`reference.rs`: anchored on the accel's gravity direction in straight and level flight, drift closed at the next anchor). `--simulate out.ulg [--wind-north/--wind-east/--vibration/--gyro-bias-dps]` writes a simulated flight (`sim.rs`) and analyses it, adding a score against the simulated truth; `--score-by-rate` scores by turn rate instead of bank, for the vehicle ground test (TEST_PLAN 7.2). `examples/law_stream.rs` rebuilds a flight-law input stream from a flight ULog for the 0007 equivalence oracle; `--mag-axes DEG` adds the firmware filter with the fed mag's chip axes turned DEG more than the log did (proposal 0010; `examples/mag_axes_still.rs` checks it against the accel at still rests)
 
@@ -78,7 +78,7 @@ Feature flags (both binaries; they forward to `elle-app`):
 - `tap-cal-lock` — the double-tap never starts a calibration (mag or level): `elle-hardware` never enables the ICM-42686's tap detection (no event 120, no tap register reads on Core 1). Event 121 at boot and `BUILD_FEATURE_TAP_CAL_LOCK` in `GetBuildInfo` report it. RPC calibration commands are unaffected.
 - `imu-raw-log` — every 1 kHz IMU sample as the raw 20-bit FIFO integers (`imu_raw`, batches of 10) plus the mag as fed (`imu_raw_mag`) and the AHRS/bias/mount state (`imu_raw_ctx`, every 1000 samples and on change), ~20 kB/s: enough for a host replay to reproduce the attitude angles exactly (`elle_control::imu_raw`), and for sizing `GYRO_RATE_LPF_HZ`. `attitude_data` drops to 50 Hz and the ULog queue doubles to 128 slots (+~37 kB RAM). Bench and test flights.
 
-- `board-rev-b` — the rev B board (proposal [0013](docs/changes/0013-board-rev-b.md)): its flash layout and linker limit, `-B` platform name, and **arming refused** (`elle_config::ARMING_ALLOWED`, event 180). The sensor drivers are still rev A's, so an ICM-45686 stops the boot at the IMU identity check. Work for it must not change rev A images: compare with `tools/rev-a-identity.sh BASE HEAD`.
+- `board-rev-b` — the rev B board (proposal [0013](docs/changes/0013-board-rev-b.md)): its flash layout and linker limit, `-B` platform name, and **arming refused** (`elle_config::ARMING_ALLOWED`, event 180). The IMU is an ICM-45686 at **800 Hz** (`drivers/icm45686`; register values from TDK's Linux driver and PX4, no datasheet, **never run on hardware**), the second one (U6) is put to sleep, and `tap-cal-lock` is implied. The boot stops if the sample rate is not 800 Hz within 3 % (event 182). The barometer driver is still rev A's BMP390, which rev B doesn't have. Work for it must not change rev A images: compare with `tools/rev-a-identity.sh BASE HEAD`.
 
 CRSF telemetry TX and ULog are always compiled in.
 
@@ -97,12 +97,12 @@ The workspace defaults to thumbv8m, so host crates need an explicit target:
 cargo build -p elle-rpc-host --target x86_64-unknown-linux-gnu
 cargo test  -p elle-control  --target x86_64-unknown-linux-gnu                          # eagle config
 cargo test  -p elle-control  --target x86_64-unknown-linux-gnu --features platform-dart  # dart config
-cargo test  -p elle-control  --target x86_64-unknown-linux-gnu --features board-rev-b --test board_rev_b  # rev B
+cargo test  -p elle-control  --target x86_64-unknown-linux-gnu --features board-rev-b --test board_rev_b --test attitude --test imu_raw --test imu_rate  # rev B
 cargo test  -p elle-nav      --target x86_64-unknown-linux-gnu
 cargo test  -p elle-ulog     --target x86_64-unknown-linux-gnu   # header fits the 4 KB buffer
 cargo test  -p elle-replay   --target x86_64-unknown-linux-gnu   # synthetic log, end to end
 cargo test  -p elle-rpc-host --target x86_64-unknown-linux-gnu   # MCP engine and ESC-write gates, …
-cargo test  -p mmc5616wa -p sam-m10q --target x86_64-unknown-linux-gnu
+cargo test  -p mmc5616wa -p sam-m10q -p icm45686 --target x86_64-unknown-linux-gnu
 cargo test  -p bmp390 --lib --features sync --target x86_64-unknown-linux-gnu  # --lib: its example doesn't build here
 cargo test  -p bmp390 --doc --features sync --target x86_64-unknown-linux-gnu
 cargo run   -p elle-replay   --target x86_64-unknown-linux-gnu -- logs/LOG_NNNN.ulg
@@ -118,7 +118,7 @@ checks; clippy `-D warnings` on both airframes (flight and RPC+RC) and the host 
 autotune, arming, …, the attitude pipeline and raw IMU capture); `elle-nav` tests (geodesy, estimator,
 closed-loop L1 line and loiter with wind); `elle-ulog` (header size); `elle-replay` (clippy,
 and a synthetic log written by the firmware encoder, replayed end to end); the `mmc5616wa`,
-`sam-m10q` and `bmp390` driver tests. Every cargo build, check, clippy and test there runs
+`sam-m10q`, `icm45686` and `bmp390` driver tests. Every cargo build, check, clippy and test there runs
 `--locked`, so commit `Cargo.lock` with any dependency change.
 
 ## Pin Map
@@ -146,6 +146,9 @@ and a synthetic log written by the firmware encoder, replayed end to end); the `
 | PIN_27 | SPI1 MOSI | SD card |
 | PIN_28 | UART0 TX | SAM-M10Q GNSS (config writes) |
 | PIN_29 | UART0 RX | SAM-M10Q GNSS (`BufferedUart`, UART0_IRQ) |
+
+On rev B, PIN_6 is the second IMU's chip select (driven high before the first SPI clock, for
+good) and PIN_4 a clock input of both IMUs that the firmware leaves alone.
 
 DMA: CH1 flash, CH2 LED, CH3 CRSF RX, CH4 CRSF TX, CH5 SD TX, CH6 SD RX. CH0 and CH7
 are free — the GNSS UART is interrupt-buffered because only `BufferedUart` implements
@@ -211,6 +214,11 @@ until 0007 is Implemented.
 - Elevons are on hardware PWM slice 6 at a 1 MHz count (`elle-hardware/src/pwm.rs`), 200 Hz frames (`REFRESH_INTERVAL_US` = 5 000; digital servos on both airframes); the compare latches at wrap, so output is always the latest command, ≤ 1 frame (5 ms) old; with the tick phase-locked to the wrap it is ~1.3 ms (ULog `controller.pwm_counter_us`).
 
 ### IMU pipeline (`elle-hardware/src/imu/driver.rs`, `elle-control/src/attitude.rs`)
+
+Written for rev A (ICM-42686-P, 1 kHz). A `board-rev-b` build runs the same code with the
+ICM-45686 at 800 Hz: everything counted in samples derives from `IMU_UPDATE_FREQUENCY_HZ`,
+INT1 is the FIFO threshold (one frame) instead of DATA_RDY, and there is no double-tap.
+Never write 1 kHz or 1 ms into code that counts samples.
 
 Steps 2–6 per sample are `elle_control::attitude::AttitudePipeline` (host-testable,
 the code a log replay runs); the driver keeps the FIFO, bias estimation, level-cal

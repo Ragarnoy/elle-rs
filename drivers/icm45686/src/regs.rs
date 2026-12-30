@@ -40,8 +40,8 @@ pub const MAX_RANGE_800_HZ: u8 = 0x06;
 /// Mode in bits 7:6, depth in bits 5:0 (0x1F = 8 KB).
 pub const FIFO_CONFIG0: u8 = 0x1D;
 pub const FIFO_BYPASS_8K: u8 = 0x1F;
-/// Stop-on-full, as PX4. Linux uses stream mode, where the last frame counted
-/// is reported to be unsafe to read.
+/// Stop-on-full, as PX4 (Linux uses stream mode): what was read before an
+/// overflow is never overwritten.
 pub const FIFO_STOP_ON_FULL_8K: u8 = 0x9F;
 /// Threshold in frames, low byte then high: PX4 says writing the high byte is
 /// what applies both.

@@ -2,7 +2,7 @@
 
 | | |
 |-|-|
-| Status | Draft: groundwork built (`board-rev-b`, arming locked); sensors, boot check and first flight wait on the decisions below and on hardware |
+| Status | Draft: groundwork and the ICM-45686 driver built (`board-rev-b`, arming locked), none of it run on hardware; barometer, boot check and first flight wait on the decisions below |
 | Airframes | both |
 | Date | 2026-12-30 |
 | Version impact | minor (a new, separate build; rev A builds unchanged) |
@@ -27,7 +27,7 @@ its settings and log regions lie past the end of a 2 MB chip.
 
 | # | Decision | Recommendation | Cost of the recommendation |
 |---|---|---|---|
-| 1 | IMU | **ICM-45686 only with TDK's datasheet and errata in hand; otherwise ICM-42686-P**, which fits the same pads | The 45686 needs a new driver, has no 1 kHz rate (it would run at 800 Hz) and no compatible double-tap. The 42686-P is noisier; stock not checked |
+| 1 | IMU | **Decided 2026-12-30: ICM-45686.** The recommendation was to take it only with TDK's datasheet and errata in hand, otherwise the ICM-42686-P; they are still missing, see [What the driver rests on](#what-the-driver-rests-on) | The 45686 needs a new driver, has no 1 kHz rate (it would run at 800 Hz) and no compatible double-tap. The 42686-P is noisier; stock not checked |
 | 2 | Tie GPIO22 to ground as a rev B marker | **Yes** | One pin, a small layout edit. Without it, telling the boards apart relies on unconfirmed flash behaviour |
 | 3 | J7 and J10 on their own I2C bus (GPIO18/19) | **Yes** | Two pull-ups and routing. On the shared bus, a shorted cable also stops the barometer |
 | 4 | J10 pin order | **5V, TX, RX, SCL, SDA, GND**, the usual autopilot order | Some rerouting. As drawn, a standard GPS cable puts 5 V on GPIO29 and ground on GPIO8 |
@@ -66,18 +66,46 @@ firmware accepts only an ICM-42686-P.
 - `GetBuildInfo` feature bit 5, and `-B` at the end of the platform name (RPC, ULog header).
 - `tools/rev-a-identity.sh BASE HEAD` compares the flashed bytes of the rev A images.
 
-The rev B build still has rev A's sensor drivers. With an ICM-45686 fitted it stops at the IMU
-identity check, on purpose. **Keep that check**: it is also what stops a released rev A image
-on such a board.
+**The IMU, built:**
 
-**Next, once decisions 1–3 are made:**
+- `drivers/icm45686`: 800 Hz (the chip has no 1 kHz), ±4000 °/s and ±32 g as on rev A, 16-bit
+  data scaled so a raw log decodes with rev A's constants. Every setting is read back at boot.
+- Both chip selects go high before the first SPI clock and stay driven. U6 is reset and left
+  with its sensors off; if it doesn't answer, event 183 and the boot goes on. GPIO4 is left alone.
+- At boot, half a second of samples is counted against the MCU timer. More than 3 % off, or no
+  samples: event 182 and the boot stops, because 1.25 ms samples integrated as 1 ms leave every
+  rotation 20 % short.
+- INT1 is the FIFO threshold at one frame, not data-ready: neither source says a frame is in the
+  FIFO when data-ready rises, and if it isn't, every attitude is one sample old.
+- The anti-alias filters are switched on. PX4 says they are off after a reset, which would fold
+  engine vibration into the control band.
+- An invalid gyro sample repeats the last rate for at most 50 ms, then counts as a read error; an
+  invalid accel is left out of the attitude.
+- No double-tap calibration: the driver doesn't use the chip's own gesture detection.
+- **Keep the identity check** at boot, in every build: it is also what stops a released rev A
+  image on a rev B board.
 
-1. **IMU.** For the ICM-45686: 800 Hz, chip selects of both parts driven high before the first SPI
-   clock, U6 put to sleep, GPIO4 clock left alone. The replay tool must then take the sample
-   period from the log. A check that counts samples against the MCU timer (within 3 %) must
-   pass before arming: 1.25 ms samples integrated as 1 ms leave every rotation 20 % short. With
-   the ICM-42686-P the current driver and rate stay.
-2. **BMP581.** Publish only a new conversion. An unstarted chip otherwise reads about −2,190 m.
+### What the driver rests on
+
+TDK's datasheet (DS-000577) and errata (AN-000364) were not available. Every register value was
+read in TDK's Linux driver and PX4's, which agree, except as below. **Check these against the
+documents before the first bench run:**
+
+| Item | Known from | If it is wrong |
+|---|---|---|
+| Axes equal to the ICM-42686-P's relative to pin 1 | PX4: same frame and signs in both drivers, and the same rotation wherever one position takes either part, twice with our exact part. No drawing seen | Stabilisation reversed; the four-tilt gate catches it |
+| Anti-alias filter registers, and their delay and bandwidth at 800 Hz | PX4 only, used there at 6400 Hz; delay and bandwidth unknown | Vibration in the rates, or more delay than the gains expect |
+| Stale first read of the FIFO count | PX4 only, citing the errata | None: reading twice is harmless |
+| Stop-on-full | PX4 only; Linux uses stream mode | Only matters after 600 ms without a read; the FIFO is then flushed |
+| Reading the status register releases a latched INT1 | Linux only | INT1 stays high: read errors (event 42) and a stale attitude |
+| SPI mode 0 | Rev A's setting; PX4 uses mode 3 | Identity or read-back check fails at boot |
+| Undocumented bits in the registers written whole | Not known; the boot check compares documented bits only | A reserved bit is cleared |
+| Same pads as the ICM-42686-P, INT1 on pin 4 | Rev A's board is drawn for an ICM-45686 and flies an ICM-42686-P | Boot stops: no samples |
+
+**Next:**
+
+1. **TDK's documents**: go through the table above.
+2. **BMP581.** Rev B builds still have the BMP390 driver, which finds nothing (event 44). Publish only a new conversion. An unstarted chip otherwise reads about −2,190 m.
 3. **I2C faults.** Only the failing device drops out, and it is retried, because the module is on
    a cable. Rev A keeps its rule.
 4. **Boot check, in every build:** a rev A image on a 2 MB chip stops before it touches the
@@ -85,8 +113,8 @@ on such a board.
 
 ## Interfaces
 
-- **Events:** block 180–189. 180 = arming locked (built). Reserved: 181 wrong board, 182 IMU rate
-  out of range, 183 second IMU missing.
+- **Events:** block 180–189. 180 = arming locked (built). 182 = IMU rate
+  wrong, 183 = second IMU missing (built). Reserved: 181 wrong board.
 - **RPC:** `BUILD_FEATURE_BOARD_REV_B`; `EraseULog` error `ULOG_ERR_NO_REGION`.
 - **Flash:** same keys and formats, at a new address on rev B. Settings don't move with a board swap.
 - **ULog, CRSF, LED:** none.
@@ -105,12 +133,15 @@ on such a board.
 ## Verification
 
 - **Host tests:** `elle-control/tests/board_rev_b.rs` (nothing arms, nothing unlocks, layout
-  inside 2 MB); all rev A tests unchanged. CI builds and lints both.
+  inside 2 MB); the attitude, raw-log and rate-check tests at 800 Hz; `drivers/icm45686` against a
+  simulated chip, which proves the driver follows its sources, not that they are right. CI builds
+  and lints both boards.
 - **Rev A:** `tools/rev-a-identity.sh`, every difference explained. For the groundwork
   (e1ec509 against this change) the images are not byte-identical, and shifted addresses make
   many words differ. Function by function (eagle flight and RPC+RC, dart flight) one changed: the
   flash manager task, 2–6 bytes shorter, whose legacy-log functions now take their range from the
-  flash map. No control, arming, IMU or output function changed.
+  flash map. No control, arming, IMU or output function changed. For the IMU driver (0eb9eef
+  against 83c5303) all six images are **byte-identical**.
 - **Bench, before arming is unlocked**, per airframe: settings survive a power cycle and stay in
   0x1F0000–0x1FFFFF; IMU rate within 3 %; all four tilts and a yaw turn with the right signs;
   barometer against a known height step; J10 and J7 shorted and unplugged while running; ESC and

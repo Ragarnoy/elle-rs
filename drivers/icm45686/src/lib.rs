@@ -34,8 +34,9 @@ const FRAME_BYTES: usize = 16;
 const FIFO_FRAMES: u16 = 512;
 /// From here on the FIFO counts as overflowed (600 ms of samples).
 const FIFO_OVERFLOW_FRAMES: u16 = 480;
-/// Header: accel (6) and gyro (5) present; extended header (7) and 20-bit data
-/// (4) absent. The timestamp and rate-changed bits say nothing about validity.
+/// Header: accel (6) and gyro (5) present, 20-bit data (4) absent, and bit 7
+/// clear: "extended header" to Linux, "FIFO empty" to PX4, and both reject such
+/// a frame. The timestamp and rate-changed bits say nothing about validity.
 const HEADER_MASK: u8 = 0b1111_0000;
 const HEADER_ACCEL_GYRO: u8 = 0b0110_0000;
 /// The chip writes this on an axis that has no valid value.
@@ -131,25 +132,22 @@ impl<SPI: SpiDevice> Icm45686<SPI> {
         // The whole register: reset-done may be enabled after a reset.
         self.write(INT1_CONFIG0, INT_FIFO_THRESHOLD)?;
 
-        for (reg, want) in [
-            (PWR_MGMT0, PWR_LOW_NOISE),
-            (GYRO_CONFIG0, MAX_RANGE_800_HZ),
-            (ACCEL_CONFIG0, MAX_RANGE_800_HZ),
-            (FIFO_CONFIG4, FIFO_TIMESTAMP),
-            (FIFO_CONFIG0, FIFO_STOP_ON_FULL_8K),
-            (FIFO_CONFIG3, FIFO_ACCEL_GYRO_ON),
-            (INT1_CONFIG2, INT1_HIGH_LATCHED_PUSH_PULL),
-            (INT1_CONFIG0, INT_FIFO_THRESHOLD),
-            (FIFO_THRESHOLD_LOW, 1),
-            (FIFO_THRESHOLD_HIGH, 0),
-            (FIFO_CONFIG2, FIFO_AT_LEAST),
+        // Only the documented bits: another one may read as anything.
+        for (reg, want, mask) in [
+            (PWR_MGMT0, PWR_LOW_NOISE, 0x0F),
+            (GYRO_CONFIG0, MAX_RANGE_800_HZ, 0xFF),
+            (ACCEL_CONFIG0, MAX_RANGE_800_HZ, 0x7F),
+            (FIFO_CONFIG4, FIFO_TIMESTAMP, 0x06),
+            (FIFO_CONFIG0, FIFO_STOP_ON_FULL_8K, 0xFF),
+            (FIFO_CONFIG3, FIFO_ACCEL_GYRO_ON, 0x0F),
+            (INT1_CONFIG2, INT1_HIGH_LATCHED_PUSH_PULL, 0x07),
+            (INT1_CONFIG0, INT_FIFO_THRESHOLD, 0xFF),
+            (FIFO_THRESHOLD_LOW, 1, 0xFF),
+            (FIFO_THRESHOLD_HIGH, 0, 0xFF),
+            (FIFO_CONFIG2, FIFO_AT_LEAST, FIFO_AT_LEAST),
         ] {
-            let mut got = self.read(reg)?;
-            if reg == FIFO_CONFIG2 {
-                // How long the flush bit reads back is not documented.
-                got &= !FIFO_FLUSH;
-            }
-            if got != want {
+            let got = self.read(reg)?;
+            if got & mask != want {
                 return Err(Error::Setting {
                     reg: reg.into(),
                     want,
@@ -166,7 +164,7 @@ impl<SPI: SpiDevice> Icm45686<SPI> {
         self.reset(delay)?;
         self.write(PWR_MGMT0, 0)?;
         match self.read(PWR_MGMT0)? {
-            0 => Ok(()),
+            got if got & PWR_LOW_NOISE == 0 => Ok(()),
             got => Err(Error::Setting {
                 reg: PWR_MGMT0.into(),
                 want: 0,
@@ -175,11 +173,15 @@ impl<SPI: SpiDevice> Icm45686<SPI> {
         }
     }
 
-    /// Drop everything in the FIFO and start it again.
+    /// Drop everything in the FIFO and start it again. The time dropped is
+    /// unknown, so the last rate may no longer stand in for an invalid one.
     pub fn reset_fifo(&mut self) -> Res<(), SPI> {
+        self.last_gyro = None;
+        // Its other bits are not documented here: keep them, as both sources do.
+        let config2 = self.read(FIFO_CONFIG2)?;
         self.write(FIFO_CONFIG3, 0)?;
         self.write(FIFO_CONFIG0, FIFO_BYPASS_8K)?;
-        self.write(FIFO_CONFIG2, FIFO_FLUSH | FIFO_AT_LEAST)?;
+        self.write(FIFO_CONFIG2, config2 | FIFO_FLUSH | FIFO_AT_LEAST)?;
         self.write(FIFO_THRESHOLD_LOW, 1)?;
         self.write(FIFO_THRESHOLD_HIGH, 0)?;
         self.write(FIFO_CONFIG0, FIFO_STOP_ON_FULL_8K)?;
