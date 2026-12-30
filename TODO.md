@@ -19,7 +19,7 @@ eagle's no-Stabilized gate (proposal [0010](docs/changes/0010-mag-axis-alignment
 
 - [ ] **RC failsafe, TX off** (dart): expect event 14 within ~300 ms, disarm, orange rapid flash; then re-arm needs the gesture.
 - [ ] **Host-link failsafe**: kill the TUI / unplug the probe while armed in RPC mode → disarm within ~300 ms. `direct throttle` holds the link until Ctrl-C.
-- [ ] **Arming gesture** on both airframes: boot with stick low does not arm; up-then-down arms at zero thrust; kill and failsafe need a new gesture.
+- [ ] **Arming gesture** on both airframes: boot with stick low does not arm; up-then-down arms at zero thrust (CH6 in Manual); after a kill or failsafe with the stick at zero, a new gesture is needed ([Known hazards](docs/OPERATIONS.md#known-hazards)).
 - [ ] **GNSS: no satellites on either airframe — test before relying on GNSS.** The link
   works (115200, `cfg_mask` 0x3FF, NAV-PVT at 5 Hz) but the module reports 0 satellites
   and 0 in view. Dart: last fix in LOG_0045 (2026-09-26, 17 sats), none in any log since,

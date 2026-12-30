@@ -90,9 +90,10 @@ Booting with the stick already low does nothing: the "high" half of the gesture 
 be seen first.
 
 Every disarm of an armed aircraft — kill switch, RC failsafe, RPC disarm or emergency
-stop — forgets the gesture. A stick left up counts as "high" again straight away, so
-only a stick already at zero needs the full up-and-down. The gesture cannot complete
-while failsafe is active. Code: `crates/elle-control/src/arming.rs`.
+stop — forgets the gesture. A stick still above ~30 % (~20 % in Stabilized and
+AltitudeHold) counts as "high" again straight away and arms when lowered; from anywhere
+below that, the full up-and-down is needed. The gesture cannot complete while failsafe
+is active. Code: `crates/elle-control/src/arming.rs`.
 
 ### Home position (GNSS builds)
 
@@ -122,7 +123,7 @@ back up. `stop` (emergency stop, event 12) disarms and zeroes throttle and surfa
 
 ### Kill switch (CH8)
 
-CH8 high (> 1500 µs) disarms an armed aircraft, and on every control tick centres the
+CH8 high (raw > 1500) disarms an armed aircraft, and on every control tick centres the
 elevons, sends zero to the engines and skips the controller entirely. Releasing it after
 such a kill, with the throttle at zero, does not re-arm: do the throttle gesture again.
 Released with the throttle still up, or after a kill engaged while disarmed, it can arm
@@ -153,7 +154,7 @@ the ESCs need before they accept throttle; it is not the flight-controller arm.
 |-----|-------|--------|
 | > 200 ms (`RC_WARNING_MS`) | Warning | Event 13, LED fast-blinks orange while armed |
 | > 300 ms (`RC_TIMEOUT_MS`) | Lost | Event 14: disarm, zero thrust, PID reset, surfaces centred, LED rapid-flashes orange |
-| Frames resume | Restored | Event 15. Still disarmed: re-arm with the gesture (a stick still up arms when it is lowered). Until then the sticks move the elevons only in Manual |
+| Frames resume | Restored | Event 15. Still disarmed: re-arm with the gesture (a stick still above ~30 % arms when it is lowered). Until then the sticks move the elevons only in Manual |
 
 **Host link (pure RPC mode).** The same thresholds apply to the time since the host last
 sent anything (`HOST_LAST_RX_MS` in `crates/elle-system/src/rpc.rs`). A crashed TUI,

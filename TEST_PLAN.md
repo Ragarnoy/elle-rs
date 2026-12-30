@@ -24,7 +24,9 @@ arming, failsafe, LEDs and event codes work is in
   tens of degrees off for the first 40–50 s, and the solid LED does not mean it has settled
   ([OPERATIONS.md, Boot](docs/OPERATIONS.md#boot))
 - **Arming** is a gesture: throttle above ~30 %, then back to zero. Written "arm (gesture)"
-  below. Kill, failsafe and every disarm require a new gesture.
+  below. Kill, failsafe and every disarm of an armed aircraft require a new gesture if the
+  stick is at zero; a stick still up can arm on just being lowered
+  ([Known hazards](docs/OPERATIONS.md#known-hazards)).
 
 ## Build Commands
 
