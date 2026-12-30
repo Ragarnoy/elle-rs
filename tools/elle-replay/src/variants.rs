@@ -118,7 +118,9 @@ impl Filter {
         match self {
             Self::Madgwick(f) => f.orientation(),
             Self::Mahony(f) => f.orientation(),
-            Self::Vqf(f) => f.orientation(),
+            // Not `orientation()`: on a `Vqf` that is its own method, without
+            // the mag's heading correction.
+            Self::Vqf(f) => f.heading_orientation(),
         }
     }
 }
@@ -264,7 +266,7 @@ impl Running {
                 {
                     f.magnetometer_update(*m);
                 }
-                f.orientation()
+                f.heading_orientation()
             }
         };
         let (pitch, roll, yaw) = elle_control::attitude::angles(&q);
