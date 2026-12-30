@@ -224,7 +224,8 @@ def cmd_esc(logs, _args):
         e = log.m["engine_data"]
         _, armed, _, _ = log.status_context()
         arm_e = np.interp(e["timestamp"], log.m["system_status"]["timestamp"], armed.astype(float)) > 0.5
-        print(f"  target > 0 while disarmed: {int(((e['left_target_erpm'] > 0) & ~arm_e).sum())} samples (should be 0)")
+        left, right = (int(((e[f"{side}_target_erpm"] > 0) & ~arm_e).sum()) for side in ("left", "right"))
+        print(f"  target > 0 while disarmed: left {left}, right {right} samples (should be 0)")
         for side in ("left", "right"):
             v = e[f"{side}_voltage_mv"]
             print(f"  {side:5s}: EDT voltage {'none (EDT never arrived)' if v.max() == 0 else f'{v[v > 0].min()}-{v.max()} mV'}, "
