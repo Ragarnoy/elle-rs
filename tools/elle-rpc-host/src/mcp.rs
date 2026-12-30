@@ -2067,7 +2067,10 @@ impl ServerHandler for ElleMcp {
              Use `read`, `sample`, `wait_for`, `events` and `wait_event` to run TEST_PLAN.md rows: \
              ask the operator for physical actions (tilt, switches, TX off), then verify. \
              A command answers `requested` once queued; the control loop may still refuse it \
-             (events 18, 63, 172, 178): check `events` or `read`. \
+             (events 18, 63, 152, 171, 172, 178) or drop it without an event: check with `read`. \
+             No event: a `beep` refused while armed or in ESC-config mode; an `autotune` run \
+             refused (not armed, Manual, or one already running; event 90 means it started); \
+             `set_throttle`, `set_elevons` and `set_mode`, which rpc-rc builds ignore. \
              Engines are off limits unless link_status says motors_allowed; never spin engines \
              without the operator confirming props are off. ESC EEPROM writes (`esc_set`, \
              `esc_melody`, `esc_restore`) are off limits unless link_status says esc_write_allowed; take an \

@@ -49,7 +49,11 @@ again. `events` starts each link with a `link attached` note: events queued sinc
 before the link was up, follow it.
 
 The firmware acknowledges a command once it is queued, so commands answer `requested`:
-the control loop may still refuse one (events 18, 63, 172, 178).
+the control loop may still refuse one (events 18, 63, 152, 171, 172, 178), or drop it
+without an event. No event: a `beep` while armed or in ESC-config mode, an `autotune`
+run that cannot start (not armed, Manual, or one already running; event 90 means it
+started), and `set_throttle`, `set_elevons` and `set_mode` on an `rpc-rc` build. Check
+those with `read status` / `read controller`.
 
 **Engines are off limits by default.** `arm` and `set_throttle` refuse unless
 the server is started with `--dangerously-allow-motors` (add it to `args` in
