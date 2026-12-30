@@ -220,8 +220,9 @@ sees movement, and gives up after 10 s.
 - Failure (never still, or bias implausibly large): event 47, the IMU runs with zero
   bias and the LED keeps pulsing. Power-cycle and try again rather than fly it.
 
-**Then wait for the attitude.** The filter starts level and facing north, and swings pitch
-and roll while it turns to the real heading. Eagle logs show 17–45° of pitch error on a
+**Then wait for the attitude.** The filter starts level at a fixed heading (yaw 0),
+whichever way the aircraft points, and swings pitch and roll while it turns to the real
+heading. Eagle logs show 17–45° of pitch error on a
 still aircraft, gone after 40–50 s (sometimes almost none); the dart runs the same filter.
 Before every flight, leave the aircraft still until the attitude on the radio (CRSF) reads
 level, pitch and roll within ~2° of their usual value there, and only then arm or select

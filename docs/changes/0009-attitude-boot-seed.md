@@ -76,7 +76,8 @@ throughout, so those trims are unaffected.)
 −155° over 50 s while pitch makes its excursion, and settles when pitch does; LOG_0089
 the same (−6° → −170°). The raw mag counts stay steady throughout (no offset or field
 change mid-transient), so the filter, not the sensor, is moving. The Madgwick filter starts from the identity quaternion, i.e. it assumes
-the airframe is level **and pointing north**. With a magnetometer reading (9-DOF) it
+the airframe is level **and at yaw 0** (nose south: its x axis points aft, 0010),
+whichever way it really points. With a magnetometer reading (9-DOF) it
 turns towards the real heading at the rate `AHRS_BETA` (0.033) allows, and the
 gradient step leaks part of that heading correction into pitch and roll until the
 heading has converged. A host run of `AttitudePipeline::with_board(board_rotation())`
@@ -104,7 +105,7 @@ arming never sees it, which is likely why it has not bitten yet.
 
 | Situation | Before | After |
 |-----------|--------|-------|
-| Boot, still | Attitude starts at 0/0/north and wanders up to ~45° in pitch over ~45 s | Attitude seeded from accel and mag once the gyro bias is done (~2 s after boot): correct from then on |
+| Boot, still | Attitude starts at 0/0/0 and wanders up to ~45° in pitch over ~45 s | Attitude seeded from accel and mag once the gyro bias is done (~2 s after boot): correct from then on |
 | Boot, no mag (I2C failed, event 43/48) | 6-DOF from level, converges on tilt only | Seeded from accel (tilt); heading stays at the mag-less default, as now |
 | Arm (any path) while the AHRS tilt and the accel tilt disagree by > `ARM_ATTITUDE_MAX_ERR_DEG` | Arms | Refused, event 19, LED and CRSF as for the other arming refusals |
 | Arm with the aircraft moving (handling) | Arms | Arms if the tilts agree (the check uses a filtered accel and only runs disarmed); refused otherwise until it is held still |
