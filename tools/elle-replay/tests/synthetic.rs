@@ -353,3 +353,58 @@ fn an_older_log_without_a_mag_resyncs_after_a_gap() {
     assert_eq!(replay.coverage.synced, u64::from(2920 + SAMPLES - 3000));
     assert_eq!(replay.coverage.mag_changes, 1);
 }
+
+#[test]
+fn a_damaged_mag_record_breaks_sync() {
+    // The mag changes at 2956, between the batches at 2950 and 2960: that
+    // record is damaged, and the attitude before it goes with it, but no
+    // batch, so the sample indices run on without a break.
+    let flown = fly_with(&Opts {
+        mag: |i| Some(Vector3::new(if i < 2956 { 0.2 } else { 0.1 }, 0.05, -0.4)),
+        lost: |_| false,
+        ..Opts::default()
+    });
+    let mut data = flown.ulog.clone();
+    let (index, t_us) = (2956u32, 100_000 + 2956 * 1000u64);
+    let key = [&t_us.to_le_bytes()[..], &index.to_le_bytes()].concat();
+    let at = data.windows(key.len()).position(|w| w == key).unwrap();
+    // From the record's size on: size (2), type (1) and id (2) come first.
+    data[at - 5..at + key.len()].fill(0xff);
+
+    let log = ULog::parse(&data).unwrap();
+    assert_eq!((log.damaged, log.truncated), (1, false));
+    let replay = elle_replay::replay(&log).unwrap();
+    let c = &replay.coverage;
+    assert_eq!((c.gaps, c.dropout_breaks), (0, 1));
+    // Out of sync from the batch after the damage to the next context.
+    assert_eq!(c.synced, u64::from(SAMPLES - (3000 - 2950)));
+    let f = elle_replay::faithfulness(&log, &replay);
+    assert!(f.ok(), "{f:?}");
+}
+
+#[test]
+fn a_repeated_mag_record_is_no_new_reading() {
+    // `live_mag` changes at 50, 150, ...; the records at the contexts repeat
+    // it, but for the one at 1500, where the mount changes the vector as fed.
+    let without_repeats = |r: &Record| matches!(r, Record::Mag(m) if [700, 1000, 2000, 3000, 4000, 5000].contains(&m.index));
+    let mut specs = elle_replay::variants::default_specs();
+    specs.retain(|s| s.name == "vqf");
+    let run = |lost: fn(&Record) -> bool| {
+        let flown = fly_with(&Opts {
+            mag: live_mag,
+            lost,
+            ..Opts::default()
+        });
+        let log = ULog::parse(&flown.ulog).unwrap();
+        let records = log.get("imu_raw_mag").unwrap().records.len() as u64;
+        let replay = elle_replay::replay_with(&log, &specs).unwrap();
+        (records, replay)
+    };
+    let (records, with) = run(|_| false);
+    let (changes, without) = run(without_repeats);
+    assert_eq!(records, changes + 6);
+    assert_eq!(with.coverage.mag_changes, changes);
+    assert_eq!(without.coverage.mag_changes, changes);
+    // VQF only takes new readings, so it runs the same on both.
+    assert!(with.tracks[0].angles == without.tracks[0].angles);
+}
