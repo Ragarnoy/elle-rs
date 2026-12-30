@@ -106,7 +106,11 @@ on such a board.
 
 - **Host tests:** `elle-control/tests/board_rev_b.rs` (nothing arms, nothing unlocks, layout
   inside 2 MB); all rev A tests unchanged. CI builds and lints both.
-- **Rev A:** `tools/rev-a-identity.sh`, every difference explained in the PR.
+- **Rev A:** `tools/rev-a-identity.sh`, every difference explained. For the groundwork
+  (e1ec509 against this change) the images are not byte-identical, and shifted addresses make
+  many words differ. Function by function (eagle flight and RPC+RC, dart flight) one changed: the
+  flash manager task, 2–6 bytes shorter, whose legacy-log functions now take their range from the
+  flash map. No control, arming, IMU or output function changed.
 - **Bench, before arming is unlocked**, per airframe: settings survive a power cycle and stay in
   0x1F0000–0x1FFFFF; IMU rate within 3 %; all four tilts and a yaw turn with the right signs;
   barometer against a known height step; J10 and J7 shorted and unplugged while running; ESC and
