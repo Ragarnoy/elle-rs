@@ -1,4 +1,4 @@
-//! TDK ICM-45686 over blocking SPI: accel and gyro at 800 Hz through the FIFO.
+//! TDK ICM-45686 over blocking SPI: accel and gyro at 800 samples/s.
 //!
 //! Written for the rev B board (proposal 0013), **not yet run on hardware**.
 //! Where the register values come from: [`regs`].
@@ -6,6 +6,12 @@
 //! [`Icm45686::init`] resets the chip, configures it and reads every setting
 //! back, so a wrong register stops the boot. INT1 then goes high when a sample is
 //! in the FIFO, until [`Icm45686::read_sample`] reads the status register.
+//!
+//! The chip runs at 3.2 kHz and a sample is the mean of four FIFO frames. At a
+//! bare 800 Hz, vibration near 800 Hz would read as a slow rotation: the eagle's
+//! engines turn at up to 789 Hz, which folds to 11 Hz, inside the control band.
+//! The mean of four has its nulls at 800, 1600 and 2400 Hz, so whatever would fold
+//! to below 30 Hz from there is at least 27 dB down. It adds 0.5 ms of delay.
 //!
 //! Units and axes are the chip's own. Values are 16-bit, and scaled as the
 //! ICM-42686 driver scales its 20-bit ones (`n × 16`), so a raw log of either
@@ -21,6 +27,8 @@ use regs::*;
 
 /// Samples per second.
 pub const RATE_HZ: u32 = 800;
+/// FIFO frames averaged into a sample.
+const FRAMES: usize = 4;
 pub const GYRO_FULL_SCALE_DPS: f32 = 4000.0;
 pub const ACCEL_FULL_SCALE_G: f32 = 32.0;
 /// 20-bit full scale, one side: see the crate docs.
@@ -32,14 +40,14 @@ const ACCEL_SCALE: f32 = 9.806_65 * ACCEL_FULL_SCALE_G / FULL_1SIDE_RANGE;
 const FRAME_BYTES: usize = 16;
 /// Frames the 8 KB FIFO can hold. A larger count is a bus fault, not a count.
 const FIFO_FRAMES: u16 = 512;
-/// From here on the FIFO counts as overflowed (600 ms of samples).
+/// From here on the FIFO counts as overflowed (150 ms).
 const FIFO_OVERFLOW_FRAMES: u16 = 480;
-/// Header: accel (6) and gyro (5) present, 20-bit data (4) absent, and bit 7
-/// clear: "extended header" to Linux, "FIFO empty" to PX4, and both reject such
-/// a frame. The timestamp and rate-changed bits say nothing about validity.
+/// Header (6.2): one byte long (7 clear), accel (6) and gyro (5) present, 20-bit
+/// data (4) absent. The timestamp and rate-changed bits say nothing about validity.
 const HEADER_MASK: u8 = 0b1111_0000;
 const HEADER_ACCEL_GYRO: u8 = 0b0110_0000;
-/// The chip writes this on an axis that has no valid value.
+/// The chip writes this on an axis that has no valid value, say Linux, PX4 and
+/// ArduPilot; the datasheet doesn't mention it.
 const INVALID: i16 = i16::MIN;
 /// The last good rate stands in for invalid gyro samples this long (50 ms).
 /// ArduPilot reports runs of 15–30 ms after a motor step.
@@ -49,7 +57,7 @@ const GYRO_HOLD_SAMPLES: u32 = RATE_HZ / 20;
 const MAX_EMPTY_READS: u32 = 10;
 
 const RESET_POLLS: u32 = 10;
-/// Linux waits 60 ms after switching the sensors on, PX4 30 ms.
+/// The gyro takes 35 ms to start (typical), the accel 10 ms.
 const SENSOR_START_MS: u32 = 60;
 /// Between indirect register accesses (at least 4 µs).
 const IREG_GAP_US: u32 = 10;
@@ -124,25 +132,28 @@ impl<SPI: SpiDevice> Icm45686<SPI> {
         self.modify_ireg(delay, GYRO_SRC_CTRL, GYRO_SRC_MASK, GYRO_SRC_FILTERED)?;
         self.modify_ireg(delay, ACCEL_SRC_CTRL, ACCEL_SRC_MASK, ACCEL_SRC_FILTERED)?;
 
-        self.write(GYRO_CONFIG0, MAX_RANGE_800_HZ)?;
-        self.write(ACCEL_CONFIG0, MAX_RANGE_800_HZ)?;
+        self.write(GYRO_CONFIG0, MAX_RANGE_3200_HZ)?;
+        self.write(ACCEL_CONFIG0, MAX_RANGE_3200_HZ)?;
         self.write(FIFO_CONFIG4, FIFO_TIMESTAMP)?;
         self.reset_fifo()?;
+        // Every source off first, or INT1's polarity and mode don't change.
+        self.write(INT1_CONFIG0, 0)?;
         self.write(INT1_CONFIG2, INT1_HIGH_LATCHED_PUSH_PULL)?;
-        // The whole register: reset-done may be enabled after a reset.
+        // Forget the reset itself.
+        self.read(INT1_STATUS0)?;
         self.write(INT1_CONFIG0, INT_FIFO_THRESHOLD)?;
 
         // Only the documented bits: another one may read as anything.
         for (reg, want, mask) in [
             (PWR_MGMT0, PWR_LOW_NOISE, 0x0F),
-            (GYRO_CONFIG0, MAX_RANGE_800_HZ, 0xFF),
-            (ACCEL_CONFIG0, MAX_RANGE_800_HZ, 0x7F),
+            (GYRO_CONFIG0, MAX_RANGE_3200_HZ, 0xFF),
+            (ACCEL_CONFIG0, MAX_RANGE_3200_HZ, 0x7F),
             (FIFO_CONFIG4, FIFO_TIMESTAMP, 0x06),
             (FIFO_CONFIG0, FIFO_STOP_ON_FULL_8K, 0xFF),
             (FIFO_CONFIG3, FIFO_ACCEL_GYRO_ON, 0x0F),
-            (INT1_CONFIG2, INT1_HIGH_LATCHED_PUSH_PULL, 0x07),
             (INT1_CONFIG0, INT_FIFO_THRESHOLD, 0xFF),
-            (FIFO_THRESHOLD_LOW, 1, 0xFF),
+            (INT1_CONFIG2, INT1_HIGH_LATCHED_PUSH_PULL, 0x07),
+            (FIFO_THRESHOLD_LOW, FRAMES as u8, 0xFF),
             (FIFO_THRESHOLD_HIGH, 0, 0xFF),
             (FIFO_CONFIG2, FIFO_AT_LEAST, FIFO_AT_LEAST),
         ] {
@@ -177,12 +188,12 @@ impl<SPI: SpiDevice> Icm45686<SPI> {
     /// unknown, so the last rate may no longer stand in for an invalid one.
     pub fn reset_fifo(&mut self) -> Res<(), SPI> {
         self.last_gyro = None;
-        // Its other bits are not documented here: keep them, as both sources do.
+        // Its other bits are reserved, and one is set: keep them.
         let config2 = self.read(FIFO_CONFIG2)?;
         self.write(FIFO_CONFIG3, 0)?;
         self.write(FIFO_CONFIG0, FIFO_BYPASS_8K)?;
         self.write(FIFO_CONFIG2, config2 | FIFO_FLUSH | FIFO_AT_LEAST)?;
-        self.write(FIFO_THRESHOLD_LOW, 1)?;
+        self.write(FIFO_THRESHOLD_LOW, FRAMES as u8)?;
         self.write(FIFO_THRESHOLD_HIGH, 0)?;
         self.write(FIFO_CONFIG0, FIFO_STOP_ON_FULL_8K)?;
         self.write(FIFO_CONFIG3, FIFO_ACCEL_GYRO)?;
@@ -190,10 +201,10 @@ impl<SPI: SpiDevice> Icm45686<SPI> {
     }
 
     /// Release INT1 and take the oldest sample, with whether more are waiting.
-    /// `None`: the FIFO is empty.
+    /// `None`: no whole sample is in the FIFO yet.
     pub fn read_sample(&mut self) -> Res<Option<(Sample, bool)>, SPI> {
         // Status first: a sample that arrives after this raises INT1 again.
-        let status = self.read(INT1_STATUS0)?;
+        self.read(INT1_STATUS0)?;
         // The first read of the count can be stale (erratum AN-000364 2.2, as
         // cited by PX4): use the second.
         self.fifo_count()?;
@@ -201,10 +212,10 @@ impl<SPI: SpiDevice> Icm45686<SPI> {
         if count > FIFO_FRAMES {
             return Err(Error::FifoCount(count));
         }
-        if status & INT_FIFO_FULL != 0 || count >= FIFO_OVERFLOW_FRAMES {
+        if count >= FIFO_OVERFLOW_FRAMES {
             return Err(Error::FifoOverflow);
         }
-        if count == 0 {
+        if count < FRAMES as u16 {
             self.empty_reads = self.empty_reads.saturating_add(1);
             return if self.empty_reads > MAX_EMPTY_READS {
                 Err(Error::NoData)
@@ -213,20 +224,25 @@ impl<SPI: SpiDevice> Icm45686<SPI> {
             };
         }
 
-        let mut buf = [0u8; 1 + FRAME_BYTES];
+        let mut buf = [0u8; 1 + FRAMES * FRAME_BYTES];
         buf[0] = FIFO_DATA | READ;
         self.spi.transfer_in_place(&mut buf).map_err(Error::Bus)?;
-        let header = buf[1];
-        if header & HEADER_MASK != HEADER_ACCEL_GYRO {
-            // Out of step with the frames: only a flush realigns.
-            self.reset_fifo()?;
-            return Err(Error::FifoHeader(header));
+        let (mut accel, mut gyro) = (Mean::default(), Mean::default());
+        let mut temperature = 0;
+        for f in buf[1..].as_chunks::<FRAME_BYTES>().0 {
+            if f[0] & HEADER_MASK != HEADER_ACCEL_GYRO {
+                // Out of step with the frames: only a flush realigns.
+                self.reset_fifo()?;
+                return Err(Error::FifoHeader(f[0]));
+            }
+            let axis = |i: usize| i16::from_le_bytes([f[1 + 2 * i], f[2 + 2 * i]]);
+            accel.add([axis(0), axis(1), axis(2)]);
+            gyro.add([axis(3), axis(4), axis(5)]);
+            temperature = f[13] as i8;
         }
         self.empty_reads = 0;
 
-        let axis = |i: usize| i16::from_le_bytes([buf[2 + 2 * i], buf[3 + 2 * i]]);
-        let accel = scaled([axis(0), axis(1), axis(2)], ACCEL_SCALE);
-        let gyro = match scaled([axis(3), axis(4), axis(5)], GYRO_SCALE) {
+        let gyro = match gyro.scaled(GYRO_SCALE) {
             Some(g) => {
                 self.gyro_held = 0;
                 self.last_gyro = Some(g);
@@ -242,12 +258,12 @@ impl<SPI: SpiDevice> Icm45686<SPI> {
         };
         Ok(Some((
             Sample {
-                accel,
+                accel: accel.scaled(ACCEL_SCALE),
                 gyro: Some(gyro),
-                // 8-bit in the frame: 0.5 °C steps about 25 °C (Linux).
-                temperature_celsius: f32::from(buf[14] as i8) / 2.0 + 25.0,
+                // 8-bit in the frame: 0.5 °C steps about 25 °C.
+                temperature_celsius: f32::from(temperature) / 2.0 + 25.0,
             },
-            count > 1,
+            count >= 2 * FRAMES as u16,
         )))
     }
 
@@ -322,11 +338,28 @@ impl<SPI: SpiDevice> Icm45686<SPI> {
     }
 }
 
-/// 16-bit axes in units of `scale`, or `None` if the chip marked any invalid.
-fn scaled(v: [i16; 3], scale: f32) -> Option<(f32, f32, f32)> {
-    if v.contains(&INVALID) {
-        return None;
+/// The mean of one sensor over a sample's frames, without those the chip marked
+/// invalid on any axis.
+#[derive(Default)]
+struct Mean {
+    sum: [i32; 3],
+    n: i32,
+}
+
+impl Mean {
+    fn add(&mut self, v: [i16; 3]) {
+        if !v.contains(&INVALID) {
+            for (sum, x) in self.sum.iter_mut().zip(v) {
+                *sum += i32::from(x);
+            }
+            self.n += 1;
+        }
     }
-    let f = |x: i16| (i32::from(x) * 16) as f32 * scale;
-    Some((f(v[0]), f(v[1]), f(v[2])))
+
+    /// In units of `scale` per 20-bit count, or `None` without a valid frame. A
+    /// whole number of counts: the raw log stores them, and a replay must be exact.
+    fn scaled(&self, scale: f32) -> Option<(f32, f32, f32)> {
+        let f = |i: usize| (self.sum[i] * 16 / self.n) as f32 * scale;
+        (self.n > 0).then(|| (f(0), f(1), f(2)))
+    }
 }

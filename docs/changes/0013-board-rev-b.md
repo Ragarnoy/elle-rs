@@ -27,7 +27,7 @@ its settings and log regions lie past the end of a 2 MB chip.
 
 | # | Decision | Recommendation | Cost of the recommendation |
 |---|---|---|---|
-| 1 | IMU | **Decided 2026-12-30: ICM-45686.** The recommendation was to take it only with TDK's datasheet and errata in hand, otherwise the ICM-42686-P; they are still missing, see [What the driver rests on](#what-the-driver-rests-on) | The 45686 needs a new driver, has no 1 kHz rate (it would run at 800 Hz) and no compatible double-tap. The 42686-P is noisier; stock not checked |
+| 1 | IMU | **Decided 2026-12-30: ICM-45686.** The recommendation was to take it only with TDK's datasheet and errata in hand, otherwise the ICM-42686-P; the datasheet has since been checked, the errata are missing, see [What the driver rests on](#what-the-driver-rests-on) | The 45686 needs a new driver, has no 1 kHz rate (it would run at 800 Hz) and no compatible double-tap. The 42686-P is noisier; stock not checked |
 | 2 | Tie GPIO22 to ground as a rev B marker | **Yes** | One pin, a small layout edit. Without it, telling the boards apart relies on unconfirmed flash behaviour |
 | 3 | J7 and J10 on their own I2C bus (GPIO18/19) | **Yes** | Two pull-ups and routing. On the shared bus, a shorted cable also stops the barometer |
 | 4 | J10 pin order | **5V, TX, RX, SCL, SDA, GND**, the usual autopilot order | Some rerouting. As drawn, a standard GPS cable puts 5 V on GPIO29 and ground on GPIO8 |
@@ -68,17 +68,16 @@ firmware accepts only an ICM-42686-P.
 
 **The IMU, built:**
 
-- `drivers/icm45686`: 800 Hz (the chip has no 1 kHz), ±4000 °/s and ±32 g as on rev A, 16-bit
-  data scaled so a raw log decodes with rev A's constants. Every setting is read back at boot.
+- `drivers/icm45686`: 800 samples/s (the chip has no 1 kHz), each the mean of four at 3.2 kHz,
+  ±4000 °/s and ±32 g as on rev A, scaled so a raw log decodes with rev A's constants. Every
+  setting is read back at boot.
 - Both chip selects go high before the first SPI clock and stay driven. U6 is reset and left
   with its sensors off; if it doesn't answer, event 183 and the boot goes on. GPIO4 is left alone.
 - At boot, half a second of samples is counted against the MCU timer. More than 3 % off, or no
   samples: event 182 and the boot stops, because 1.25 ms samples integrated as 1 ms leave every
   rotation 20 % short.
-- INT1 is the FIFO threshold at one frame, not data-ready: neither source says a frame is in the
-  FIFO when data-ready rises, and if it isn't, every attitude is one sample old.
-- The anti-alias filters are switched on. PX4 says they are off after a reset, which would fold
-  engine vibration into the control band.
+- INT1 is the FIFO threshold, at the four frames of one sample.
+- The chip's anti-alias filters are switched on; they are off after a reset.
 - An invalid gyro sample repeats the last rate for at most 50 ms; after that there is no attitude
   until the first valid one (event 42). An invalid accel is left out of the attitude; after 1 s of
   them event 42 says so, and none valid at boot stops it (event 40).
@@ -88,24 +87,52 @@ firmware accepts only an ICM-42686-P.
 
 ### What the driver rests on
 
-TDK's datasheet (DS-000577) and errata (AN-000364) were not available. Every register value was
-read in TDK's Linux driver and PX4's, which agree, except as below. **Check these against the
-documents before the first bench run:**
+TDK's datasheet, **DS-000577 rev 1.0**, read register by register on 2026-12-30. The errata
+(AN-000364) and the user guide (AN-000478) are still missing.
+
+Confirmed: every register and bit used, little-endian data and FIFO count, the 16-byte frame and
+its header, both scales, the temperature scale, SPI mode 0 (our 8 MHz against 24), INT1 on pin 4,
+status cleared by reading, FIFO order and depth, the indirect-access timing, start-up times.
+
+**Axes.** The drawing (figures 4 and 14) puts +X to the right and +Y up with pin 1 at the top left.
+Rev A's footprint is this part's, so the drawing gives X and Y directions on that board; the
+ICM-42686-P that flies there was measured against the magnetometer
+([0010](0010-mag-axis-alignment.md)) and has the same ones. Rev B places U5 and U6 at the same
+rotation as rev A's U5. The four-tilt gate stays.
+
+The datasheet changed two things:
+
+- **INT1 setup.** Its polarity and mode only change while every INT1 source is off, and reset-done
+  is on after a reset. The driver as first written changed them with it on: the read-back would
+  have stopped the boot.
+- **3.2 kHz, four frames averaged per sample.** At a bare 800 Hz the eagle's engines (up to
+  789 Hz, 47,366 rpm) fold to 11 Hz, inside the control band, and the dart's blade pass (765 Hz) to
+  35 Hz. The chip's anti-alias filter has fixed coefficients whatever the rate, and its cut-off
+  isn't given, so it can't be relied on for this. The mean of four has nulls at 800, 1600 and
+  2400 Hz: at least 27 dB on whatever would fold to below 30 Hz from there, for 0.5 ms of delay.
+  Rev A at 1 kHz folds 789 Hz to 211 Hz, outside the band.
+
+Still open:
 
 | Item | Known from | If it is wrong |
 |---|---|---|
-| Axes equal to the ICM-42686-P's relative to pin 1 | PX4: same frame and signs in both drivers, and the same rotation wherever one position takes either part, twice with our exact part. No drawing seen | Stabilisation reversed; the four-tilt gate catches it |
-| Anti-alias filter registers, and their delay and bandwidth at 800 Hz | PX4 only, used there at 6400 Hz; delay and bandwidth unknown | Vibration in the rates, or more delay than the gains expect |
-| Stale first read of the FIFO count | PX4 only, citing the errata | None: reading twice is harmless |
-| Stop-on-full | PX4 only; Linux uses stream mode | Only matters after 600 ms without a read; the FIFO is then flushed |
-| Reading the status register releases a latched INT1 | Linux only | INT1 stays high: read errors (event 42) and a stale attitude |
-| SPI mode 0 | Rev A's setting; PX4 uses mode 3 | Identity or read-back check fails at boot |
-| Undocumented bits in the registers written whole | Not known; the boot check compares documented bits only | A reserved bit is cleared |
-| Same pads as the ICM-42686-P, INT1 on pin 4 | Rev A's board is drawn for an ICM-45686 and flies an ICM-42686-P | Boot stops: no samples |
+| The errata | PX4 cites one item, a stale first read of the FIFO count; the driver reads it twice | Unknown until read |
+| Cut-off and delay of the chip's own filter | Not in the datasheet (user guide) | More delay than the gains expect; vibration within 30 Hz of 3.2 kHz gets through |
+| Interpolator left on with that filter | PX4's setting; the datasheet describes it for an external clock | A little more delay |
+| −32768 marks an invalid axis | Linux, PX4 and ArduPilot; not in the datasheet | Invalid readings would be used as real ones |
+
+The chip's own oscillator may be 2.25 % off (±1.25 %, and ±1 % over temperature), and the attitude
+integrates a fixed step, so a full turn can be up to 8° out before the accel and mag correct it. The
+rate checks (boot and `elle-replay`) allow 3 %. A 20–40 kHz clock from GPIO4 would remove the
+error; not planned.
+
+For the board, from the same document: it asks for 0.1 µF at VDDIO (pin 5), and rev B has 10 nF
+there (C29, C32), with the nearest 0.1 µF 3 mm away. The chip has weak pull-ups on its chip select, of
+no stated value, against the RP2350's pull-down at reset: decision 5 stands.
 
 **Next:**
 
-1. **TDK's documents**: go through the table above.
+1. **TDK's errata** (AN-000364), and the user guide (AN-000478) for the filter.
 2. **BMP581.** Rev B builds still have the BMP390 driver, which finds nothing (event 44). Publish only a new conversion. An unstarted chip otherwise reads about −2,190 m.
 3. **I2C faults.** Only the failing device drops out, and it is retried, because the module is on
    a cable. Rev A keeps its rule.
@@ -135,7 +162,7 @@ documents before the first bench run:**
 
 - **Host tests:** `elle-control/tests/board_rev_b.rs` (nothing arms, nothing unlocks, layout
   inside 2 MB); the attitude, raw-log and rate-check tests at 800 Hz; `drivers/icm45686` against a
-  simulated chip, which proves the driver follows its sources, not that they are right. CI builds
+  simulated chip built from the datasheet, which proves the driver follows it, not the silicon. CI builds
   and lints both boards.
 - **Rev A:** `tools/rev-a-identity.sh`, every difference explained. For the groundwork
   (e1ec509 against this change) the images are not byte-identical, and shifted addresses make

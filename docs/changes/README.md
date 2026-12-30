@@ -57,7 +57,7 @@ doesn't apply gets "None", not padding.
 | [0010](0010-mag-axis-alignment.md) | Magnetometer axis alignment | Draft, but **merged and active in every eagle build from master**: bench 0.1.5 a passed, tilted dip confirms the alignment; b (settled headings) and c (tilted rests, missed its criteria) to redo, and no Stabilized flight on the eagle until its gate passes (TEST_PLAN Part 0); dart after its magnet is removed |
 | [0011](0011-arming-gesture.md) | One arming rule, and the sticks after a failsafe | Draft, accepted step by step: the F202/F242 fixes can go first; surfaces while disarmed wait on a glide flight, the low-high-low gesture on that and a timed relight drill |
 | [0012](0012-imu-loss.md) | Keep flying on the sticks when the IMU or Core 1 is lost | Draft: six steps, the last optional, no code; brown-out, reboot-in-air and the 100 ms resume limit to decide |
-| [0013](0013-board-rev-b.md) | Rev B board support | Draft: `board-rev-b` build exists with arming locked; seven hardware decisions open, IMU choice first |
+| [0013](0013-board-rev-b.md) | Rev B board support | Draft: `board-rev-b` build exists with arming locked; ICM-45686 driver checked against the datasheet, not run on hardware; six hardware decisions open |
 
 ## Archived
 

@@ -4,8 +4,8 @@
 //! turns every rotation into a wrong angle with no other sign of trouble: at
 //! 800 Hz read as 1 kHz, all of them come out 20 % short.
 
-/// Largest accepted deviation, percent. The chips' own oscillators are within
-/// ~1 %; neighbouring rate settings are at least 20 % apart.
+/// Largest accepted deviation, percent. The ICM-45686's own oscillator is within
+/// 2.25 % (±1.25 %, and ±1 % over temperature, DS-000577 table 4); neighbouring rate settings are at least 20 % apart.
 const TOLERANCE_PCT: u64 = 3;
 
 /// Judge `periods` sample intervals (samples minus one) that took `elapsed_us`

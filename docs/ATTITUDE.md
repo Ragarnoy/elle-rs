@@ -86,7 +86,7 @@ exactly; any mismatch fails the run, and nothing else it reports is trusted.
 
 The firmware integrates a fixed step per sample, which the log does not state, so
 `elle-replay` measures it from the `imu_raw` times: 1000 µs (rev A) or 1250 µs (rev B,
-ICM-45686 at 800 Hz), within 2 %. It prints the rate and refuses a log at any other.
+ICM-45686 at 800 Hz), within 3 %. It prints the rate and refuses a log at any other.
 
 ## Mag axes (proposal 0010)
 

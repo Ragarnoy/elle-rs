@@ -848,8 +848,8 @@ host README).
 ## Part 9: Rev B Board Bring-Up (`board-rev-b` build, no ESCs, no props)
 
 Proposal [0013](docs/changes/0013-board-rev-b.md). Arming stays locked in this build; passing these
-rows is part of unlocking it, not enough on its own. Before row 1, check the *What the driver rests
-on* table there against TDK's datasheet and errata.
+rows is part of unlocking it, not enough on its own. Before row 1, read TDK's errata (AN-000364)
+against the driver.
 
 | # | Do | Expect | Pass |
 |---|----|--------|------|
@@ -857,9 +857,9 @@ on* table there against TDK's datasheet and errata.
 | 2 | Lie still for 10 s | Event 46 (gyro bias), no 41, 42 or 45 repeating; accel reads 1 g | [ ] |
 | 3 | RPC build: `elle mcp`, `read core1` a few times over a minute | About 800 samples/s; up to twice as many wake-ups is normal; note busy time | [ ] |
 | 4 | Tilt nose up, nose down, right down, left down, then turn right | Same signs as a rev A board mounted the same way, on each airframe | [ ] |
-| 5 | Turn exactly one full turn about each axis, by hand against an edge | Integrated angle 360° ± 5° (a wrong rate or scale shows as 20 % or 50 %) | [ ] |
+| 5 | Turn exactly one full turn about each axis, by hand against an edge | Integrated angle 360° ± 10° (the chip's clock alone may be 8° off; a wrong rate or scale shows as 20 % or 50 %) | [ ] |
 | 6 | `imu-raw-log` build, record 2 minutes with movement, then `elle-replay` | 800 Hz detected, attitude reproduced exactly | [ ] |
-| 7 | Same log: spectrum of the still part, and of a shaken part | No unexplained lines; note the noise against a rev A log | [ ] |
+| 7 | Same log: spectrum of the still part, and of a shaken part | No unexplained lines; note the noise against a rev A log. The engine check (vibration near 800 Hz must not show up below 30 Hz) needs running engines, so it waits until arming is unlocked | [ ] |
 | 8 | Save and clear a level calibration, power cycle between | Kept, then gone; nothing else changed | [ ] |
 | 9 | Hard and soft resets, 20 each | Every boot passes row 1 | [ ] |
 

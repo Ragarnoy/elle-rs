@@ -127,8 +127,9 @@ the surface they break: operator behaviour, RPC ICD, flash profile, ULog or even
   erase refusal code; event 180; flash profile: settings at 0x1F0000 on rev B only).
   It has the 2 MB flash layout and refuses every arm until the bench gates of
   proposal 0013 pass. Rev A builds are not affected.
-- ICM-45686 driver for `board-rev-b` builds: 800 Hz instead of rev A's 1 kHz, no
-  double-tap, events 182 and 183 (event codes). Not run on hardware.
+- ICM-45686 driver for `board-rev-b` builds: 800 samples/s instead of rev A's
+  1000 (each the mean of four at 3.2 kHz), no double-tap, events 182 and 183 (event
+  codes). Checked against TDK's datasheet, not run on hardware.
 - Event 64: a stored setting (PID gains, mag cal, level cal) was rejected, unreadable
   or timed out at boot and its default is in use. Event 65: clearing a stored setting
   failed, so it returns at the next boot. Event 66: a mag cal could not be saved and

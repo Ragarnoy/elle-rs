@@ -16,13 +16,13 @@ fn rate(batches: &[(u32, u64)]) -> Option<SampleRate> {
 }
 
 #[test]
-fn only_the_two_rates_within_two_percent_match() {
+fn only_the_two_rates_within_three_percent_match() {
     for r in SampleRate::ALL {
         let nominal = r.period_us() as f64;
-        for f in [0.981, 1.0, 1.019] {
+        for f in [0.971, 1.0, 1.029] {
             assert_eq!(SampleRate::matching(nominal * f), Some(r));
         }
-        for f in [0.979, 1.021] {
+        for f in [0.969, 1.031] {
             assert_eq!(SampleRate::matching(nominal * f), None);
         }
     }
