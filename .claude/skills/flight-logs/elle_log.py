@@ -192,7 +192,9 @@ def cmd_timing(logs, _args):
         for lab, mk in groups:
             if mk.sum() > 5:
                 print(f"    {lab:30s} n={mk.sum():5d}  {pct(lt[mk], 50):4d} / {pct(lt[mk], 90):4d} / {pct(lt[mk], 99):4d} µs")
-        if log.has("core1_load"):
+        if log.has("core1_load") and len(log.m["core1_load"]["wakes"]) < 2:
+            print("  (one core1_load window only, and it covers boot: log too short)")
+        elif log.has("core1_load"):
             c = log.m["core1_load"]
             w = slice(1, None)  # the first window covers boot
             print("  Core 1 IMU wake-ups (1 ms deadline), per ~1 s window:")

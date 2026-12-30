@@ -28,7 +28,7 @@ def make_log(seconds, **changes):
         "commands": msg(100, attitude_mode=1),
         "system_status": msg(8, armed=0, loop_time_us=300),
         "engine_data": msg(100, **engine),
-        "core1_load": msg(1, busy_avg_us=100, busy_max_us=400, mag_max_us=900, baro_max_us=900, max_drain=1),
+        "core1_load": msg(1, wakes=1000, busy_avg_us=100, busy_max_us=400, mag_max_us=900, baro_max_us=900, max_drain=1),
     }
     for name, fields in changes.items():
         for k, v in fields.items():
@@ -54,6 +54,12 @@ class ElleLog(unittest.TestCase):
         for side, want in (("left", "left 200, right 0"), ("right", "left 0, right 200")):
             log = make_log(2, engine_data={f"{side}_target_erpm": 20_000})
             self.assertIn(f"disarmed: {want} samples", output(elle_log.cmd_esc, log))
+
+    def test_timing_survives_a_log_of_one_core1_window(self):
+        out = output(elle_log.cmd_timing, make_log(0.9), make_log(20))
+        self.assertIn("one core1_load window only", out)
+        self.assertIn("== 20s.ulg", out)
+        self.assertIn("busy max p50 / p99 / max 400 / 400 / 400", out)
 
 
 if __name__ == "__main__":
