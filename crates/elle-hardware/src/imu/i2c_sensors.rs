@@ -18,6 +18,8 @@ use core::cell::Cell;
 
 use defmt::{Debug2Format, info, warn};
 use elle_control::mag::{CalStep, Calibration, Despike, MagChange, MagHealth};
+#[cfg(feature = "board-rev-b")]
+use elle_control::sensor_retry::Retry;
 use embassy_embedded_hal::shared_bus::asynch::i2c::I2cDevice;
 use embassy_rp::i2c::I2c;
 use embassy_rp::mode::Async;
@@ -62,18 +64,19 @@ const MAG_PERIOD_US: u64 = elle_config::MAG_READ_INTERVAL_TICKS as u64 * 1_000_0
     / elle_config::IMU_UPDATE_FREQUENCY_HZ as u64;
 const _: () = core::assert!(BARO_PERIOD_US > 0 && MAG_PERIOD_US >= BARO_PERIOD_US);
 
-type Bus = Mutex<NoopRawMutex, I2c<'static, Async>>;
-type Dev = I2cDevice<'static, NoopRawMutex, I2c<'static, Async>>;
+#[cfg(not(feature = "board-rev-b"))]
+type I2c0 = I2c<'static, Async>;
+#[cfg(feature = "board-rev-b")]
+type I2c0 = super::clean_i2c::CleanI2c;
+type Bus = Mutex<NoopRawMutex, I2c0>;
+type Dev = I2cDevice<'static, NoopRawMutex, I2c0>;
 
 #[cfg(not(feature = "board-rev-b"))]
 type Baro = bmp390::Bmp390<Dev>;
 #[cfg(feature = "board-rev-b")]
 type Baro = bmp581::Bmp581<Dev>;
 
-/// Times the barometer is started again after a boot (rev B); then it stays off.
-#[cfg(feature = "board-rev-b")]
-const BARO_MAX_RESTARTS: u32 = 5;
-// Every read finds a new conversion, even with the chip's clock 10 % slow.
+// There is a new conversion for every read, even with the chip's clock 10 % slow.
 #[cfg(feature = "board-rev-b")]
 const _: () = core::assert!(bmp581::RATE_HZ as u64 * 9 / 10 * BARO_PERIOD_US >= 2_000_000);
 
@@ -81,11 +84,23 @@ static BUS: StaticCell<Bus> = StaticCell::new();
 
 /// Run the I2C sensors forever. Call from a Core 1 task.
 pub async fn run(i2c: I2c<'static, Async>) -> ! {
+    #[cfg(feature = "board-rev-b")]
+    let i2c = super::clean_i2c::CleanI2c::new(i2c);
     let bus: &'static Bus = BUS.init(Mutex::new(i2c));
 
     let mut mag = Mmc5616waAsync::new_default(I2cDevice::new(bus));
-    let mut mag_ok = init_mag(&mut mag).await;
-    let mut baro = init_baro(bus).await;
+    let mut mag_ok = init_mag(
+        &mut mag,
+        #[cfg(feature = "board-rev-b")]
+        true,
+    )
+    .await;
+    let mut baro = init_baro(
+        bus,
+        #[cfg(feature = "board-rev-b")]
+        true,
+    )
+    .await;
 
     let mut mag_offset = [0.0f32; 3];
     let mut mag_cal: Option<Calibration> = None;
@@ -97,11 +112,66 @@ pub async fn run(i2c: I2c<'static, Async>) -> ! {
     let mut vario_filtered = 0.0f32;
     let mut since_mag_us = MAG_PERIOD_US; // read the mag on the first pass
     #[cfg(feature = "board-rev-b")]
-    let mut baro_restarts = 0;
+    let (mut mag_retry, mut baro_retry) = (Retry::new(), Retry::new());
+    #[cfg(feature = "board-rev-b")]
+    {
+        let now = Instant::now().as_millis();
+        if !mag_ok {
+            mag_retry.lost(now);
+        }
+        if baro.is_none() {
+            baro_retry.lost(now);
+        }
+    }
+    #[cfg(feature = "board-rev-b")]
+    let mut last_pass = Instant::now();
 
     let mut ticker = Ticker::every(Duration::from_micros(BARO_PERIOD_US));
     loop {
         ticker.next().await;
+
+        // After a stall (a flash write, a sensor being started) go on from here:
+        // catching up on missed passes finds no new conversions.
+        #[cfg(feature = "board-rev-b")]
+        {
+            if last_pass.elapsed().as_micros() > 2 * BARO_PERIOD_US {
+                ticker.reset();
+            }
+            last_pass = Instant::now();
+        }
+
+        // A lost sensor is tried again: the mag only while disarmed (its heading
+        // would jump under heading hold), the barometer at any time.
+        #[cfg(feature = "board-rev-b")]
+        {
+            let armed = || super::ARMED.load(core::sync::atomic::Ordering::Relaxed);
+            let now = Instant::now().as_millis();
+            if mag_retry.due(now, !armed()) {
+                if init_mag(&mut mag, false).await && !armed() {
+                    mag_ok = true;
+                    mag_retry.back();
+                    despike = Despike::new();
+                    health = MagHealth::new();
+                    since_mag_us = MAG_PERIOD_US;
+                    crate::elle_event!(
+                        info,
+                        crate::event::EVT_MAG_BACK,
+                        "MMC5616WA: started again, heading settles at up to 2 deg/s"
+                    );
+                } else {
+                    mag_retry.lost(Instant::now().as_millis());
+                }
+            }
+            if baro_retry.due(now, true) {
+                baro = init_baro(bus, false).await;
+                if baro.is_some() {
+                    baro_retry.back();
+                    crate::elle_event!(info, crate::event::EVT_BARO_BACK, "BMP581: started again");
+                } else {
+                    baro_retry.lost(Instant::now().as_millis());
+                }
+            }
+        }
 
         // Offsets loaded or cleared by Core 0, and calibration requests.
         if let Some((ox, oy, oz)) = MAG_CALIBRATION_SIGNAL.try_take() {
@@ -192,6 +262,12 @@ pub async fn run(i2c: I2c<'static, Async>) -> ! {
                         Some(corrected(&raw))
                     };
                     MAG_FIELD.lock(|c| c.set(fused));
+                    // Answers, but no longer measures: it has reset itself.
+                    #[cfg(feature = "board-rev-b")]
+                    if health.stale() {
+                        warn!("MMC5616WA: reading frozen");
+                        failed = Some("MMC5616WA");
+                    }
                 }
                 Ok(Err(e)) => {
                     warn!("MMC5616WA: read error: {}", Debug2Format(&e));
@@ -204,8 +280,24 @@ pub async fn run(i2c: I2c<'static, Async>) -> ! {
             }
         }
 
+        // Rev A: one error can leave the shared bus stuck, so both devices go. Rev B:
+        // each on its own, or a loose module would take the barometer with it.
         #[cfg(feature = "board-rev-b")]
-        let mut baro_stopped = false;
+        if failed.take().is_some() {
+            mag_ok = false;
+            MAG_FIELD.lock(|c| c.set(None));
+            mag_retry.lost(Instant::now().as_millis());
+            if mag_cal.take().is_some() {
+                warn!("Core1: Mag cal FAILED: mag lost");
+                MAG_CAL_RESULT_SIGNAL.signal(None);
+            }
+            crate::elle_event!(
+                error,
+                crate::event::EVT_MAG_LOST,
+                "MMC5616WA: lost, AHRS on 6-DOF; tried again once disarmed"
+            );
+        }
+
         if failed.is_none()
             && let Some(b) = baro.as_mut()
         {
@@ -218,11 +310,6 @@ pub async fn run(i2c: I2c<'static, Async>) -> ! {
             match read {
                 #[cfg(feature = "board-rev-b")]
                 Ok(Ok(None)) => {}
-                #[cfg(feature = "board-rev-b")]
-                Ok(Err(e @ (bmp581::Error::ChipReset | bmp581::Error::NoData))) => {
-                    warn!("BMP581: {}", Debug2Format(&e));
-                    baro_stopped = true;
-                }
                 #[cfg(not(feature = "board-rev-b"))]
                 Ok(Ok(m)) => {
                     use uom::si::length::meter;
@@ -267,30 +354,18 @@ pub async fn run(i2c: I2c<'static, Async>) -> ! {
             }
         }
 
-        // The chip answers but is idle or stuck: the bus is fine and the mag keeps
-        // running, so only the barometer is started again.
         #[cfg(feature = "board-rev-b")]
-        if baro_stopped {
+        if failed.is_some() {
             baro = None;
-            if baro_restarts < BARO_MAX_RESTARTS {
-                baro_restarts += 1;
-                crate::elle_event!(
-                    warn,
-                    crate::event::EVT_BARO_RESTARTED,
-                    "BMP581: stopped, starting it again ({} of {})",
-                    baro_restarts,
-                    BARO_MAX_RESTARTS
-                );
-                baro = init_baro(bus).await;
-            } else {
-                crate::elle_event!(
-                    error,
-                    crate::event::EVT_BARO_INIT_FAILED,
-                    "BMP581: keeps stopping, off for this boot"
-                );
-            }
+            baro_retry.lost(Instant::now().as_millis());
+            crate::elle_event!(
+                error,
+                crate::event::EVT_BARO_LOST,
+                "BMP581: lost, trying again"
+            );
         }
 
+        #[cfg(not(feature = "board-rev-b"))]
         if let Some(who) = failed {
             // One error can leave the shared bus stuck, so both devices go.
             mag_ok = false;
@@ -345,7 +420,13 @@ enum MagInit {
 }
 
 /// Reset, identify, self-test and start the magnetometer in continuous mode.
-async fn init_mag(mag: &mut Mmc5616waAsync<Dev>) -> bool {
+///
+/// `report` false (rev B, trying a lost one again): no event for a failure, which
+/// would repeat every two seconds.
+async fn init_mag(
+    mag: &mut Mmc5616waAsync<Dev>,
+    #[cfg(feature = "board-rev-b")] report: bool,
+) -> bool {
     let mut delay = embassy_time::Delay;
     let step = async {
         mag.soft_reset(&mut delay)
@@ -403,6 +484,8 @@ async fn init_mag(mag: &mut Mmc5616waAsync<Dev>) -> bool {
             );
             true
         }
+        #[cfg(feature = "board-rev-b")]
+        _ if !report => false,
         Ok(Ok(MagInit::SelfTestFailed(st))) => {
             crate::elle_event!(
                 error,
@@ -469,7 +552,7 @@ fn publish_baro(
 
 /// Start the barometer (rev B: BMP581 at 0x46, 50 Hz; see the driver).
 #[cfg(feature = "board-rev-b")]
-async fn init_baro(bus: &'static Bus) -> Option<Baro> {
+async fn init_baro(bus: &'static Bus, report: bool) -> Option<Baro> {
     let mut delay = embassy_time::Delay;
     let start = Baro::init(I2cDevice::new(bus), &mut delay);
     match with_timeout(Duration::from_millis(200), start).await {
@@ -480,11 +563,13 @@ async fn init_baro(bus: &'static Bus) -> Option<Baro> {
         Ok(Err(e)) => warn!("BMP581: init failed: {}", Debug2Format(&e)),
         Err(_) => warn!("BMP581: init timed out"),
     }
-    crate::elle_event!(
-        warn,
-        crate::event::EVT_BARO_INIT_FAILED,
-        "BMP581: init failed"
-    );
+    if report {
+        crate::elle_event!(
+            warn,
+            crate::event::EVT_BARO_INIT_FAILED,
+            "BMP581: init failed, trying again"
+        );
+    }
     None
 }
 

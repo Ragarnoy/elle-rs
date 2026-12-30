@@ -130,7 +130,9 @@ the surface they break: operator behaviour, RPC ICD, flash profile, ULog or even
 - ICM-45686 driver for `board-rev-b` builds: 800 samples/s instead of rev A's
   1000 (each the mean of four at 3.2 kHz), no double-tap, events 182 to 184 (event
   codes). Checked against TDK's datasheet, not run on hardware.
-- BMP581 barometer driver for `board-rev-b` builds, event 185 (event codes). Checked
+- BMP581 barometer driver for `board-rev-b` builds. On rev B the mag and barometer drop out
+  one at a time and are started again, the mag only while disarmed; events 185–188 instead
+  of 48 (operator behaviour, event codes). Checked
   against Bosch's datasheet, not run on hardware.
 - Event 64: a stored setting (PID gains, mag cal, level cal) was rejected, unreadable
   or timed out at boot and its default is in use. Event 65: clearing a stored setting

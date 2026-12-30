@@ -82,6 +82,8 @@ proposal [0013](changes/0013-board-rev-b.md).
 - **No double-tap calibration.** Start a mag or level calibration over RPC.
 - **Read the sensors as unproven.** The IMU and barometer drivers have never run on a
   board.
+- **A mag lost in flight stays off until you disarm** (event 187): the heading drifts from then on, so
+  don't rely on heading hold. A lost barometer comes back by itself.
 - **Never flash a rev A build on a rev B board.** Its settings and log addresses lie past the
   end of the chip, and a save or an erase may overwrite the program.
 - **Don't plug a bought GPS cable into J10 without checking every wire.** As drawn, J10 is not in
@@ -488,7 +490,7 @@ when built with `defmt-logging`.
 | 40–44 | IMU init failed, FIFO overflow, read errors, mag init failed, baro init failed |
 | 45 | IMU catch-up: more than one sample drained per wake-up |
 | 46 / 47 | Gyro bias measured / failed |
-| 48 | I2C bus failed: mag and baro both taken offline |
+| 48 | I2C bus failed: mag and baro both taken offline (rev A; rev B: 185, 187) |
 | 49 | Mag self-test failed at boot: the mag is not used (AHRS 6-DOF) |
 | 50 / 51 | First CRSF frame / CRSF UART error |
 | 61 / 62 | ULog flash erase failed / flash write timeout |
@@ -525,6 +527,9 @@ when built with `defmt-logging`.
 | 182 | IMU sample rate more than 3 % off, or no samples: the boot stops there (rev B) |
 | 183 | The second IMU (U6) did not answer at boot. Nothing uses it yet (rev B) |
 | 184 | The IMU marked samples invalid. They are left out; without any gyro, the rate from before stands in for up to 50 ms, then the attitude stops (event 42). At most one a second, not during boot; the IMU error counter counts them all (rev B) |
-| 185 | The barometer had reset itself or stopped converting, and is started again (rev B). Up to five times a boot; then it stays off (event 44) |
+| 185 | Barometer lost: an I2C error, it reset itself, or it stopped converting. Tried again every 2 s (rev B) |
+| 186 | The barometer works again, or for the first time (rev B) |
+| 187 | Mag lost: an I2C error or a frozen reading. The attitude goes on without it and the heading drifts. Tried again every 2 s, only while disarmed (rev B) |
+| 188 | The mag works again, or for the first time. Give the heading up to a minute to settle before arming (rev B) |
 
 Codes 32, 60 and 82 are retired and never sent.

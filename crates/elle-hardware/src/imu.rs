@@ -95,6 +95,11 @@ pub struct BaroReading {
     pub sample_us: u64,
 }
 
+/// Cross-core: whether the aircraft is armed, stored by the control loop every tick
+/// (rev B). A lost mag is only started again while it is not.
+#[cfg(feature = "board-rev-b")]
+pub static ARMED: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
 /// Cross-core: Core0 signals loaded offsets at boot → Core1 IMU applies them
 pub static MAG_CALIBRATION_SIGNAL: Signal<CriticalSectionRawMutex, (f32, f32, f32)> = Signal::new();
 
@@ -135,6 +140,8 @@ pub static LED_COMMAND_CHANNEL: embassy_sync::channel::Channel<
 pub static IMU_STATUS: embassy_sync::rwlock::RwLock<CriticalSectionRawMutex, ImuStatus> =
     embassy_sync::rwlock::RwLock::new(ImuStatus::new());
 
+#[cfg(feature = "board-rev-b")]
+mod clean_i2c;
 mod driver;
 pub mod i2c_sensors;
 pub mod level_cal;

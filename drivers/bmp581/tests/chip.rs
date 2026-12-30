@@ -46,6 +46,8 @@ struct Chip {
     stopped: bool,
     writes: Vec<(u8, u8)>,
     bursts: Vec<(u8, usize)>,
+    /// Flips this bit of this byte in the next data burst.
+    flip: Option<(usize, u8)>,
 }
 
 impl Chip {
@@ -65,6 +67,7 @@ impl Chip {
             stopped: false,
             writes: vec![],
             bursts: vec![],
+            flip: None,
         };
         c.reset();
         c
@@ -126,6 +129,7 @@ impl Chip {
             return;
         }
         let standby = self.mode() == 0;
+        let reached = standby && self.now_us >= self.in_standby_from;
         match r {
             0x14 => {
                 assert!(
@@ -135,9 +139,9 @@ impl Chip {
                 self.regs.insert(r, v);
             }
             0x15 => _ = self.regs.insert(r, v & 0x0F),
-            // Not during a conversion, says the datasheet; lost, then.
-            0x30 if standby => _ = self.regs.insert(r, v),
-            0x31 if standby => _ = self.regs.insert(r, v & 0x3F),
+            // Lost before standby is reached (4.3.8).
+            0x30 if reached => _ = self.regs.insert(r, v),
+            0x31 if reached => _ = self.regs.insert(r, v & 0x3F),
             0x30 | 0x31 => {}
             0x36 => _ = self.regs.insert(r, v & 0x7F),
             0x37 => {
@@ -172,7 +176,7 @@ impl Chip {
         self.bursts.push((start, buf.len()));
         // Shadowed for the whole burst (4.5.1).
         let (t, p) = (self.data.0.to_le_bytes(), self.data.1.to_le_bytes());
-        for (r, b) in (start..).zip(buf) {
+        for (r, b) in (start..).zip(buf.iter_mut()) {
             *b = match r {
                 0x1D..=0x1F => t[usize::from(r - 0x1D)],
                 0x20..=0x22 => p[usize::from(r - 0x20)],
@@ -181,6 +185,11 @@ impl Chip {
             if r == 0x27 {
                 self.regs.insert(0x27, 0);
             }
+        }
+        if start == 0x1D
+            && let Some((byte, bit)) = self.flip.take()
+        {
+            buf[byte] ^= 1 << bit;
         }
     }
 }
@@ -323,12 +332,12 @@ fn no_read_comes_up_empty_at_the_firmware_rate() {
 
 /// The six bytes in one burst (4.5.1), and never the status after the data.
 #[test]
-fn data_comes_in_one_burst_after_the_status() {
+fn data_comes_in_whole_bursts_after_the_status() {
     let c = chip();
     let mut d = init(&c).unwrap();
     c.borrow_mut().bursts.clear();
     read(&mut d, &c).unwrap().unwrap();
-    assert_eq!(c.borrow().bursts, [(0x27, 1), (0x1D, 6)]);
+    assert_eq!(c.borrow().bursts, [(0x27, 1), (0x1D, 6), (0x1D, 6)]);
 }
 
 #[test]
@@ -365,6 +374,20 @@ fn a_chip_that_stops_converting_is_noticed() {
 }
 
 /// Nothing outside the chip's range is passed on, and one such value is not a fault.
+/// I2C has no checksum: a flipped bit is only seen by reading twice.
+#[test]
+fn a_corrupted_read_is_left_out() {
+    let c = chip();
+    let mut d = init(&c).unwrap();
+    for byte in 0..6 {
+        for bit in 0..8 {
+            c.borrow_mut().flip = Some((byte, bit));
+            assert_eq!(read(&mut d, &c), Ok(None), "byte {byte} bit {bit}");
+            assert!(read(&mut d, &c).unwrap().is_some());
+        }
+    }
+}
+
 #[test]
 fn implausible_pressure_is_left_out() {
     let c = chip();

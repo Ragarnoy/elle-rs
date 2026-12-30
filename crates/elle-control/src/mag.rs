@@ -214,6 +214,13 @@ impl MagHealth {
         self.state == State::Fused
     }
 
+    /// Whether the raw reading has not changed for `MAG_STALE_S`, plausible or not:
+    /// the chip has stopped measuring.
+    #[must_use]
+    pub fn stale(&self) -> bool {
+        self.repeats >= self.stale_n.saturating_sub(1)
+    }
+
     /// New offsets: judge the field afresh. A drop already reported is
     /// answered with `Restored` once it passes.
     pub fn reset(&mut self) {
@@ -233,7 +240,7 @@ impl MagHealth {
         self.last_raw = Some(*raw);
 
         let gauss = norm(field) / MAG_COUNTS_PER_GAUSS;
-        let problem = if self.repeats >= self.stale_n.saturating_sub(1) {
+        let problem = if self.stale() {
             Some(DropReason::Stale)
         } else if !(MAG_FIELD_MIN_G..=MAG_FIELD_MAX_G).contains(&gauss) {
             Some(DropReason::Implausible { gauss })

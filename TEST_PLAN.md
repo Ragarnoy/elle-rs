@@ -861,15 +861,18 @@ can't be had, so rows 2, 6 and 7 are also where an unknown one would show.
 | 6 | `imu-raw-log` build, record 2 minutes with movement, then `elle-replay` | 800 Hz detected, attitude reproduced exactly | [ ] |
 | 7 | Same log: spectrum of the still part, and of a shaken part | No unexplained lines; note the noise against a rev A log. | [ ] |
 | 8 | Save and clear a level calibration, power cycle between | Kept, then gone; nothing else changed. One event 41 (FIFO overflow) at a save is acceptable, disarmed only | [ ] |
-| 9 | Hard and soft resets, 20 each | Every boot passes row 1 and logs `BMP581: initialized`; no 44 or 185 | [ ] |
+| 9 | Hard and soft resets, 20 each | Every boot passes row 1 and logs `BMP581: initialized`; no 44, 185 or 187 | [ ] |
 | 10 | RPC build: watch the barometer for a minute, then raise the board by 2 m and lower it | Pressure within 1 hPa of a weather station's *station* pressure (not sea level); still altitude steady within ±0.3 m; +2 m ± 0.5 m, then back; climb rate positive on the way up | [ ] |
+| 11 | Disarmed, unplug the GNSS and mag module, wait 10 s, plug it back in | 187, barometer keeps updating (short gaps at most); 188 within 3 s of plugging in, heading right within a minute | [ ] |
+| 12 | Boot with the module unplugged, then plug it in | 43 at boot, barometer works; then 188 | [ ] |
 
 Once arming is unlocked, before any flight, ESCs connected, **props off**, `imu-raw-log` build:
 
 | # | Do | Expect | Pass |
 |---|----|--------|------|
-| 11 | Start and stop the engines 20 times, some of them abruptly | No attitude jump over 2°; note every event 184 and 42 | [ ] |
-| 12 | Sweep the throttle slowly from idle to full and back | No line below 30 Hz in the gyro spectrum that follows the engine speed (it would be vibration folded down from near 800 Hz) | [ ] |
+| 13 | Start and stop the engines 20 times, some of them abruptly | No attitude jump over 2°; note every event 184 and 42 | [ ] |
+| 14 | Sweep the throttle slowly from idle to full and back | No line below 30 Hz in the gyro spectrum that follows the engine speed (it would be vibration folded down from near 800 Hz) | [ ] |
+| 15 | Props off, armed in Manual, unplug the module, plug it back in after 10 s, disarm after another 10 s | 187; no 188 while armed; 188 within 3 s of disarming | [ ] |
 
 ## Abort Criteria
 

@@ -4,8 +4,8 @@
 //! Where the register values come from: [`regs`].
 //!
 //! [`Bmp581::init`] resets the chip, configures it, reads every setting back and
-//! waits for a first plausible conversion. [`Bmp581::read`] then returns each
-//! conversion once, and says so when the chip has reset itself (it would be idle,
+//! waits for a first plausible conversion. [`Bmp581::read`] then returns the
+//! latest conversion if it is new, and says so when the chip has reset itself (it would be idle,
 //! still showing plausible bus traffic) or has stopped converting.
 //!
 //! Same rate and pressure filter as the BMP390 on rev A (50 Hz, IIR coefficient 3:
@@ -143,7 +143,8 @@ impl<I: I2c> Bmp581<I> {
         Err(Error::NoData)
     }
 
-    /// The latest conversion, or `None` if there is none since the last call. Call it
+    /// The latest conversion, or `None` if there is none since the last call (or it
+    /// can't be trusted: implausible, or two reads of it differ). Call it
     /// less often than [`RATE_HZ`]: more often, `None` is normal and ten in a row are
     /// [`Error::NoData`].
     pub async fn read(&mut self) -> Result<Option<Sample>, Error<I::Error>> {
@@ -155,14 +156,19 @@ impl<I: I2c> Bmp581<I> {
             return Err(Error::ChipReset);
         }
         if status & DATA_READY != 0 {
-            // One burst, so all six bytes are from one conversion (4.5.1).
+            // One burst, so all six bytes are from one conversion (4.5.1). Twice,
+            // because I2C has no checksum and ArduPilot has reports of corrupted
+            // data from this chip. A conversion that ends between the two differs as
+            // well: at 20 reads a second about one in a hundred is lost to that.
             let mut b = [0u8; 6];
             self.read_regs(TEMP_DATA, &mut b).await?;
+            let mut again = [0u8; 6];
+            self.read_regs(TEMP_DATA, &mut again).await?;
             let sample = Sample {
                 temperature_c: i24(b[0], b[1], b[2]) as f32 / 65_536.0,
                 pressure_pa: i24(b[3], b[4], b[5]) as f32 / 64.0,
             };
-            if PRESSURE_RANGE_PA.contains(&sample.pressure_pa) {
+            if b == again && PRESSURE_RANGE_PA.contains(&sample.pressure_pa) {
                 self.empty_reads = 0;
                 return Ok(Some(sample));
             }

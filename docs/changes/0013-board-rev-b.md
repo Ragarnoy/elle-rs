@@ -2,7 +2,7 @@
 
 | | |
 |-|-|
-| Status | Draft: groundwork and the ICM-45686 driver built (`board-rev-b`, arming locked), none of it run on hardware; barometer, boot check and first flight wait on the decisions below |
+| Status | Draft: groundwork, the ICM-45686 and BMP581 drivers and I2C fault handling built (`board-rev-b`, arming locked), none of it run on hardware; boot check and first flight wait on the decisions below |
 | Airframes | both |
 | Date | 2026-12-30 |
 | Version impact | minor (a new, separate build; rev A builds unchanged) |
@@ -166,11 +166,13 @@ the driver leaves them on, which costs a little current.
 - 50 Hz and the same pressure filter as the BMP390 on rev A (coefficient 3, 2.3 Hz), so climb rate
   and navigation see the same dynamics. ×16 oversampling instead of ×8: 0.21 Pa of noise, about 2 cm.
 - Every setting is read back, and the boot waits for a first plausible conversion.
-- Each conversion is published once, and only if the pressure is within the chip's 300 to 1250 hPa. A
+- Only new conversions are published, and only if the pressure is within the chip's 300 to 1250 hPa. A
   chip that never converted reads 1305.6 hPa, about −2,190 m.
-- A chip that reset itself (a supply dip), or gives nothing new for half a second, is started again
-  alone, up to five times a boot (event 185). The mag keeps running meanwhile.
-- An I2C error still takes the barometer and the mag off together (event 48), as on rev A, until step 2.
+- Each one is read twice and dropped if the two differ: I2C has no checksum, and ArduPilot reads this chip
+  twice after reports of corrupted data. One flipped bit could otherwise show a 1,300 m jump. It costs about
+  one reading in a hundred.
+- A chip that reset itself (a supply dip), or gives nothing new for half a second, counts as lost
+  (below).
 
 Four things in the datasheet that are easy to get wrong: the chip never acknowledges its reset
 command; its data registers hold the unfiltered pressure unless told otherwise; the data-ready flag
@@ -182,20 +184,37 @@ track sit under the middle of the chip (IC2), and Bosch recommends neither vias,
 (section 8.2), because contact with the chip can disturb the reading. Move them out if the layout is
 opened again.
 
+**I2C faults, built.** The mag is on the GNSS module's cable. On rev A one error takes the mag and the
+barometer off until the next boot (event 48); that stays. On rev B each drops out alone and is started again:
+
+| | Lost when | Tried again | Events |
+|---|---|---|---|
+| Barometer | I2C error, reset itself, nothing new for 0.5 s | Every 2 s, armed or not | 185, 186 |
+| Mag | I2C error, same reading for 2 s (it has reset itself) | Every 2 s, **only while disarmed** | 187, 188 |
+
+- **Decided by the owner:** a mag lost in flight stays off until disarm. The heading drifts without it,
+  and heading hold would turn the aircraft along when it came back. The attitude goes on without a mag.
+- One failed read is enough to lose the mag for the rest of a flight. The logs will show how often that happens; if it
+  does, allow a few failures in a row, too short for the heading to drift.
+- After it comes back on the ground, the heading settles at up to 2°/s: 90° takes most of a minute. Arming doesn't wait
+  for that.
+- A sensor missing at boot is treated the same way, so a module plugged in late is found.
+- A start attempt holds up the other sensor for up to 0.2 s. The attitude runs on.
+- embassy-rp leaves flags behind after a refused or cancelled transfer that break the next one, which
+  would have taken the other sensor down too. `imu/clean_i2c.rs` clears them.
+- If the implausible-field gate (`MAG_GATE_ENFORCED`, off) is ever turned on, it needs the same rule: today it
+  would let the mag back in flight.
+
 **Next:**
 
 1. **The family user guide** (AN-000365) for the filter's cut-off and delay. Not blocking.
-2. **I2C faults.** Only the failing device drops out, and it is retried, because the module is on
-   a cable. Rev A keeps its rule. A supply dip that resets the barometer resets the mag as well, which
-   then holds its last reading: start it again too. To decide: whether the mag may come back in flight,
-   where a heading that has drifted would turn back under heading hold.
-3. **Boot check, in every build:** a rev A image on a 2 MB chip stops before it touches the
+2. **Boot check, in every build:** a rev A image on a 2 MB chip stops before it touches the
    flash or an output. This is the one planned change to rev A, and needs its own bench run.
 
 ## Interfaces
 
 - **Events:** block 180–189. 180 = arming locked (built). 182 = IMU rate
-  wrong, 183 = second IMU missing, 184 = IMU samples marked invalid, 185 = barometer started again (built). Reserved: 181 wrong board.
+  wrong, 183 = second IMU missing, 184 = IMU samples marked invalid, 185–188 = barometer and mag lost and back (built). Reserved: 181 wrong board.
 - **RPC:** `BUILD_FEATURE_BOARD_REV_B`; `EraseULog` error `ULOG_ERR_NO_REGION`.
 - **Flash:** same keys and formats, at a new address on rev B. Settings don't move with a board swap.
 - **ULog:** the IMU error counter also counts samples marked invalid. **CRSF, LED:** none.
@@ -204,7 +223,7 @@ opened again.
 
 | Risk | Effect | Mitigation |
 |------|--------|------------|
-| Rev A image on a rev B board | If addresses wrap at 2 MB (**unconfirmed**), saving a setting or erasing the log overwrites the program | IMU identity check stops it on an ICM-45686. With an ICM-42686-P **nothing does** until step 3: choose the marker (decision 2) with that part |
+| Rev A image on a rev B board | If addresses wrap at 2 MB (**unconfirmed**), saving a setting or erasing the log overwrites the program | IMU identity check stops it on an ICM-45686. With an ICM-42686-P **nothing does** until step 2: choose the marker (decision 2) with that part |
 | `board-rev-b` forgotten when building | A rev A image, as above | Same; the build name says which one it is |
 | IMU axes differ from rev A | Stabilisation reversed | Arming stays locked until all four tilts pass on each airframe |
 | Different IMU noise and filter delay | Gains from rev A not proven | Vibration and gain check before the first Stabilized flight |
@@ -229,7 +248,7 @@ opened again.
   servo outputs, props off;
   0012's rows.
 - **First engine runs, once arming is unlocked,** props off, before any flight: TEST_PLAN Part 9,
-  rows 11 and 12.
+  rows 13 to 15.
 - **Flight:** Manual first, with vibration logged, then Stabilized.
 
 ## Rollback

@@ -95,6 +95,7 @@ pub(crate) const EVT_GYRO_BIAS_DONE: u16 = 46;
 /// No still window (or an implausible offset) at boot; flying with zero bias.
 pub(crate) const EVT_GYRO_BIAS_FAILED: u16 = 47;
 /// An I2C0 error: the bus is assumed stuck, so mag and baro are both disabled.
+#[cfg(not(feature = "board-rev-b"))]
 pub(crate) const EVT_I2C_BUS_FAILED: u16 = 48;
 /// The magnetometer failed its saturation self-test at boot: it is not used.
 pub(crate) const EVT_MAG_SELFTEST_FAILED: u16 = 49;
@@ -228,9 +229,16 @@ pub const EVT_IMU2_MISSING: u16 = 183;
 /// rate from before stands in for up to 50 ms, then the attitude stops (event 42).
 /// At most one a second.
 pub const EVT_IMU_SAMPLES_INVALID: u16 = 184;
-/// The barometer had reset itself or stopped converting, and is started again
-/// (rev B). Five times a boot; after that it stays off (event 44).
-pub const EVT_BARO_RESTARTED: u16 = 185;
+/// Rev B: mag and barometer each drop out alone, instead of event 48. The barometer
+/// had an I2C error, reset itself or stopped converting; tried again every 2 s.
+pub const EVT_BARO_LOST: u16 = 185;
+/// The barometer works again, or for the first time (rev B).
+pub const EVT_BARO_BACK: u16 = 186;
+/// The mag had an I2C error or its reading froze: the AHRS runs 6-DOF. Tried again
+/// every 2 s, **only while disarmed** (rev B).
+pub const EVT_MAG_LOST: u16 = 187;
+/// The mag works again, or for the first time (rev B).
+pub const EVT_MAG_BACK: u16 = 188;
 
 // ---------------------------------------------------------------------------
 // Macro

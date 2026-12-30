@@ -127,7 +127,10 @@ pub const fn label(code: u16) -> &'static str {
         182 => "IMU sample rate wrong: boot stopped",
         183 => "Second IMU (U6) did not answer",
         184 => "IMU marked samples invalid: left out",
-        185 => "Barometer had stopped: started again",
+        185 => "Barometer lost: trying again",
+        186 => "Barometer works again",
+        187 => "Mag lost: AHRS 6-DOF, tried again once disarmed",
+        188 => "Mag works again",
         _ => "unknown",
     }
 }

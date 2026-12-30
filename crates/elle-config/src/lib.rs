@@ -336,6 +336,10 @@ pub const MAG_CAL_MIN_SPAN_COUNTS: f32 = 5000.0;
 const _: () = assert!(MAG_FIELD_MIN_G > 0.0 && MAG_FIELD_MIN_G < MAG_FIELD_MAX_G);
 const _: () = assert!(MAG_DROP_S > 0.0 && MAG_RESTORE_S >= MAG_DROP_S && MAG_STALE_S > 0.0);
 const _: () = assert!(MAG_CAL_SAMPLES >= 10 && MAG_CAL_SAMPLES <= u16::MAX as u32);
+/// How long a lost mag or barometer is left alone before the next attempt to start
+/// it (rev B, proposal 0013). An attempt holds up the other sensor for up to 0.2 s.
+pub const I2C_RETRY_MS: u64 = 2000;
+const _: () = assert!(I2C_RETRY_MS >= 1000);
 /// Barometer read interval in IMU ticks (20 Hz)
 pub const BARO_READ_INTERVAL_TICKS: u32 = IMU_UPDATE_FREQUENCY_HZ / 20;
 /// Most IMU FIFO samples fused per DATA_RDY wake-up (~250 µs each). Bounds how
