@@ -7,6 +7,7 @@ use core::fmt::Arguments;
 use core::sync::atomic::{AtomicU32, Ordering};
 
 use defmt::info;
+use elle_control::frame_buf::FrameBuf;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::mutex::Mutex;
 use postcard_rpc::header::VarHeader;
@@ -15,8 +16,6 @@ use postcard_rpc::server::{WireRx, WireRxErrorKind, WireTx, WireTxErrorKind};
 use rtt_target::{ChannelMode, DownChannel, UpChannel, rtt_init, set_defmt_channel};
 use serde::Serialize;
 use static_cell::StaticCell;
-
-use crate::frame_buf::FrameBuf;
 
 // Buffer sizes
 const TX_BUF_SIZE: usize = 1024;

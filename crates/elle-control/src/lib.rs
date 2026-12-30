@@ -11,6 +11,7 @@ pub mod esc;
 pub mod esc_link;
 pub mod filter;
 pub mod flight_law;
+pub mod frame_buf;
 pub mod governor;
 pub mod gyro_bias;
 pub mod heading;
