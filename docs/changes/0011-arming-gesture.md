@@ -436,9 +436,16 @@ stored.
 
 ## Until this lands
 
-- After a dropout in the air in Stabilized: **CH6 to Manual** gives the sticks back at
-  once. Throttle to zero, then up, gives the engines back if the stick was above
-  ~30 %; if nothing happens, repeat it.
+- After a dropout or a kill in the air in Stabilized or AltitudeHold, once `!FS!` is
+  gone, the elevons are centred and the sticks dead. Two ways out:
+  - **Throttle to zero.** If the stick was above ~30 % at the loss this re-arms, and
+    Stabilized is back **at the same moment**, because the attitude controller runs only
+    while armed. It flies whatever the sticks then ask for (AltitudeHold: level). Nose
+    down for speed, then throttle up.
+  - If it doesn't answer: **centre the sticks, then CH6 to Manual**, then fly. In that
+    order: a stick held over for an attitude in Stabilized is a near-full deflection in
+    Manual, rolling further into the bank (table in decision 2). Then throttle up past
+    30 %, to zero, and up again for the engines.
 - After a crash or a landing without engines: **kill switch on before touching the
   throttle**, and leave it on until the battery is out. Pulling the throttle to zero may
   arm, and so may releasing the kill.
