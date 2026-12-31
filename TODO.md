@@ -6,7 +6,7 @@ Open work only — finished work is in git history. Current behaviour is documen
 
 When proposing new event codes, take one no constant in
 `crates/elle-hardware/src/event.rs` uses: that file is the source, and the compiler
-does not catch a duplicate. The highest today is 183 (181 is reserved); 180–189 is the board-revision block (proposal
+does not catch a duplicate. The highest today is 188 (181 is reserved); 180–189 is the board-revision block (proposal
 0013), so **179 and 190 and up are free**. Below
 that, 19 is reserved by proposal 0009, and 32, 60 and 82 are retired. Flash MapStorage keys 1–3 are taken (PID,
 mag cal, level cal) and `MAP_KEY_SLOTS = 4`, so a new key means raising it.
@@ -18,6 +18,7 @@ passed, even if a build containing it has flown). [TEST_PLAN Part 0](TEST_PLAN.m
 is the ordered bench session that covers them before the next flight, and holds the
 eagle's no-Stabilized gate (proposal [0010](docs/changes/0010-mag-axis-alignment.md)).
 
+- [ ] **Boot check for the wrong board** (proposal 0013, every rev A build, TEST_PLAN Part 10): boots normally every time on both airframes, and stops when the program shows up in the log region. Before any flight with a build that has it.
 - [ ] **RC failsafe, TX off** (dart): expect event 14 within ~300 ms, disarm, orange rapid flash; then re-arm needs the gesture.
 - [ ] **Host-link failsafe**: kill the TUI / unplug the probe while armed in RPC mode → disarm within ~300 ms. `direct throttle` holds the link until Ctrl-C.
 - [ ] **Arming gesture** on both airframes: boot with stick low does not arm; up-then-down arms at zero thrust (CH6 in Manual); after a kill or failsafe with the stick at zero, a new gesture is needed ([Known hazards](docs/OPERATIONS.md#known-hazards)).

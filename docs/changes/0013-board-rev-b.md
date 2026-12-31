@@ -2,10 +2,10 @@
 
 | | |
 |-|-|
-| Status | Draft: groundwork, the ICM-45686 and BMP581 drivers and I2C fault handling built (`board-rev-b`, arming locked), none of it run on hardware; boot check and first flight wait on the decisions below |
+| Status | Draft: groundwork, the ICM-45686 and BMP581 drivers and I2C fault handling built (`board-rev-b`, arming locked), and the boot check in every build; none of it run on hardware. First flight waits on the decisions below |
 | Airframes | both |
 | Date | 2026-12-30 |
-| Version impact | minor (a new, separate build; rev A builds unchanged) |
+| Version impact | minor (a new, separate build; rev A builds gain the boot check and nothing else) |
 | Surfaces | operator behaviour, RPC ICD (additive), flash profile (rev B layout), event codes |
 
 ## Motivation
@@ -28,7 +28,7 @@ its settings and log regions lie past the end of a 2 MB chip.
 | # | Decision | Recommendation | Cost of the recommendation |
 |---|---|---|---|
 | 1 | IMU | **Decided 2026-12-30: ICM-45686.** The recommendation was to take it only with TDK's datasheet and errata in hand, otherwise the ICM-42686-P; the datasheet has since been checked, the errata can't be had, see [What the driver rests on](#what-the-driver-rests-on) | The 45686 needs a new driver, has no 1 kHz rate (it would run at 800 Hz) and no compatible double-tap. The 42686-P is noisier; stock not checked |
-| 2 | Tie GPIO22 to ground as a rev B marker | **Yes** | One pin, a small layout edit. Without it, telling the boards apart relies on unconfirmed flash behaviour |
+| 2 | Tie GPIO22 to ground as a rev B marker | **Yes**, still: the boot check protects the program, but only a marker says which board this is. The firmware doesn't read it yet | One pin, a small layout edit |
 | 3 | J7 and J10 on their own I2C bus (GPIO18/19) | **Yes** | Two pull-ups and routing. On the shared bus, a shorted cable also stops the barometer |
 | 4 | J10 pin order | **5V, TX, RX, SCL, SDA, GND**, the usual autopilot order | Some rerouting. As drawn, a standard GPS cable puts 5 V on GPIO29 and ground on GPIO8 |
 | 5 | Pull-ups on both IMU chip selects | **Yes, if there is room** | Two parts. Without them both chips are selected during reset and flashing |
@@ -46,7 +46,8 @@ firmware accepts only an ICM-42686-P.
 
 | Situation | Before | After |
 |-----------|--------|-------|
-| Any build without `board-rev-b` | – | Unchanged |
+| Rev A build on a rev A board | – | Unchanged, apart from the check's few reads at boot |
+| Rev A build on a board whose flash repeats below 16 MB (rev B) | Boots as far as the IMU's identity check | Stops before the flash manager and every output, LED rapid-flashing red |
 | `board-rev-b` build, any arm (gesture or RPC) | – | Refused, event 180; also sent at boot |
 | `ulog erase` / `ulog info` on `board-rev-b` | – | Refused: nothing to erase / 0 bytes |
 
@@ -82,8 +83,8 @@ firmware accepts only an ICM-42686-P.
   that there is no attitude until the first valid one (event 42). An invalid accel is left out of the attitude; after 1 s of
   them event 42 says so, and none valid at boot stops it (event 40).
 - No double-tap calibration: the driver doesn't use the chip's own gesture detection.
-- **Keep the identity check** at boot, in every build: it is also what stops a released rev A
-  image on a rev B board.
+- **Keep the identity check** at boot, in every build: it is also what stops a rev A image
+  released before the boot check on a rev B board.
 
 ### What the driver rests on
 
@@ -211,25 +212,47 @@ barometer off until the next boot (event 48); that stays. On rev B each drops ou
 - If the implausible-field gate (`MAG_GATE_ENFORCED`, off) is ever turned on, it needs the same rule: today it
   would let the mag back in flight.
 
-**Next:**
+**The boot check, built, in every build** (approved by the owner; the one change to rev A). Right after
+the reset reason is read, before the flash manager and any output, `main()` compares the program's first
+64 words with what stands at 2, 4 and 8 MB, where a rev A image keeps its settings and logs. If the
+program shows up there, writing there would overwrite it, and the boot stops: LED rapid-flashing red,
+nothing else started, the watchdog not running, so no reset loop.
 
-1. **The family user guide** (AN-000365) for the filter's cut-off and delay. Not blocking.
-2. **Boot check, in every build:** a rev A image on a 2 MB chip stops before it touches the
-   flash or an output. This is the one planned change to rev A, and needs its own bench run.
+- **It looks for the danger itself, not for a part number.** The question left open, whether addresses wrap
+  at 2 MB, no longer matters for the program:
+
+  | A 2 MB chip, read past its end | Then |
+  |---|---|
+  | Wraps | The check stops the boot |
+  | Faults | The processor halts there: no output, LED dark |
+  | Reads as something else | The boot goes on, but a save there can't reach the program. The IMU's identity check stops it on an ICM-45686 |
+
+- **Reading the chip's ID was rejected.** It is the usual way, but it takes the flash out of
+  execute-in-place on every boot of a flying aircraft, and embassy-rp offers it on the RP2040 only. The
+  check only does ordinary reads, of a kind every rev A boot already does when it loads its settings.
+- **A false stop** needs all 256 bytes of the vector table at one of those addresses. Settings, logs or
+  erased flash can't look like that; a second copy of the firmware flashed there would.
+- **Not covered:** a rev B board whose flash doesn't wrap *and* that carries an ICM-42686-P. Nobody plans one;
+  the marker of decision 2 would.
+- A rev B image uses nothing past 2 MB, so it has nothing to compare. On a rev A board its IMU check stops it.
+
+**Next:** the family user guide (AN-000365) for the filter's cut-off and delay. Not blocking.
 
 ## Interfaces
 
 - **Events:** block 180–189. 180 = arming locked (built). 182 = IMU rate
-  wrong, 183 = second IMU missing, 184 = IMU samples marked invalid, 185–188 = barometer and mag lost and back (built). Reserved: 181 wrong board.
+  wrong, 183 = second IMU missing, 184 = IMU samples marked invalid, 185–188 = barometer and mag lost and back (built). Reserved: 181, wrong board: the boot check stops
+  before anything that could send it.
 - **RPC:** `BUILD_FEATURE_BOARD_REV_B`; `EraseULog` error `ULOG_ERR_NO_REGION`.
 - **Flash:** same keys and formats, at a new address on rev B. Settings don't move with a board swap.
-- **ULog:** the IMU error counter also counts samples marked invalid. **CRSF, LED:** none.
+- **ULog:** the IMU error counter also counts samples marked invalid. **LED:** rapid flash red, wrong board. **CRSF:** none.
 
 ## Flight-safety risks
 
 | Risk | Effect | Mitigation |
 |------|--------|------------|
-| Rev A image on a rev B board | If addresses wrap at 2 MB (**unconfirmed**), saving a setting or erasing the log overwrites the program | IMU identity check stops it on an ICM-45686. With an ICM-42686-P **nothing does** until step 2: choose the marker (decision 2) with that part |
+| Rev A image on a rev B board | If addresses wrap at 2 MB (**unconfirmed**), saving a setting or erasing the log overwrites the program | The boot check stops it if they do. Images from before it: the IMU identity check, on an ICM-45686 only |
+| The boot check stops a working rev A board | No flight, or no restart after a reset in the air | Needs the program's 256 first bytes in the settings or log region; host tests down to one differing bit; TEST_PLAN Part 10 on each airframe before it flies |
 | `board-rev-b` forgotten when building | A rev A image, as above | Same; the build name says which one it is |
 | IMU axes differ from rev A | Stabilisation reversed | Arming stays locked until all four tilts pass on each airframe |
 | Different IMU noise and filter delay | Gains from rev A not proven | Vibration and gain check before the first Stabilized flight |

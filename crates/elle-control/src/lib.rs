@@ -4,6 +4,7 @@ pub mod arming;
 pub mod attitude;
 pub mod autotune;
 pub mod beep;
+pub mod board_check;
 pub mod boot_mode;
 pub mod commands;
 pub mod crsf_frame;

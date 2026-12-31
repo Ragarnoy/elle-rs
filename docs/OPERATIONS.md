@@ -85,7 +85,8 @@ proposal [0013](changes/0013-board-rev-b.md).
 - **A mag lost in flight stays off until you disarm** (event 187): the heading drifts from then on, so
   don't rely on heading hold. A lost barometer comes back by itself.
 - **Never flash a rev A build on a rev B board.** Its settings and log addresses lie past the
-  end of the chip, and a save or an erase may overwrite the program.
+  end of the chip, and a save or an erase may overwrite the program. A build that has the
+  [boot check](#boot) stops instead (rapid flash red); older builds don't have it.
 - **Don't plug a bought GPS cable into J10 without checking every wire.** As drawn, J10 is not in
   the usual autopilot order: such a cable puts 5 V on a data pin.
 - **Don't plug the debug probe in by habit.** Where rev A has its SWD header, rev B has OUT6,
@@ -250,6 +251,13 @@ Armed in Stabilized before that, the controller flies the wrong attitude. Propos
 [0009](changes/0009-attitude-boot-seed.md) is the fix, not merged into the flight code yet.
 
 The LED slow-blinks blue while the IMU initialises.
+
+**LED rapid-flashing red: wrong build for this board.** The first thing every build does is look
+for its own program where it keeps its settings or logs. Finding it means that the flash chip is too
+small for the build, and that saving a setting would overwrite the program. The boot stops there: no
+engine or servo output, no SD card, no radio telemetry, and an RPC build doesn't answer the host. A
+flight build says `Wrong board` on the probe. Flash the right build (`board-rev-b` for a
+[rev B board](#rev-b-boards)); nothing was written.
 
 ## Calibration
 
@@ -456,6 +464,7 @@ See [`crates/elle-ulog/README.md`](../crates/elle-ulog/README.md).
 | Situation | Flight mode | RPC mode |
 |-----------|-------------|----------|
 | Booting, IMU initialising | Slow blink blue | Slow blink blue |
+| Boot stopped: wrong build for this board ([Boot](#boot)) | Rapid flash red | Rapid flash red |
 | Disarmed, gyro bias measured | Solid green | Solid purple |
 | Disarmed, bias not measured | Pulse cyan | Pulse purple |
 | Armed, Manual | Double blink green | Double blink purple |

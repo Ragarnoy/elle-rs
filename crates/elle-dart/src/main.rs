@@ -95,6 +95,15 @@ async fn main(spawner: Spawner) {
     let mut watchdog = Watchdog::new(p.WATCHDOG);
     let boot_mode = elle_hardware::boot_mode::init(&mut watchdog);
 
+    // An image for a bigger flash chip stops here (proposal 0013): settings it
+    // saved would overwrite the program. Only the LED runs, no other pin is driven.
+    if elle_hardware::board_check::wrong_board() {
+        let Pio { common, sm2, .. } = Pio::new(p.PIO0, Irqs);
+        spawner.spawn(led_task(common, sm2, p.DMA_CH2, Irqs, p.PIN_10).unwrap());
+        let _ = LED_COMMAND_CHANNEL.try_send(LedPattern::RapidFlash(colors::RED));
+        return;
+    }
+
     // Initialize AON timer with compile-time UNIX epoch for wall-clock reference
     let epoch_ms = compile_time::unix!() * 1000;
     let aon_config = AonConfig {

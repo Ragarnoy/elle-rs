@@ -1,5 +1,6 @@
 #![no_std]
 
+pub mod board_check;
 pub mod boot_mode;
 pub mod crsf;
 pub mod dshot;

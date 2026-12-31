@@ -114,6 +114,9 @@ compensation off is the plain filter bit for bit), but only the aircraft can con
 Turning compensation on is Part 7, after this session. The `elle mcp` server is checked
 in Part 8, before using it for anything else.
 
+**Part 10 comes first**: every build now checks the board's flash chip as it boots, and a mistake
+in that check would keep an aircraft from starting.
+
 **No Stabilized (or AltitudeHold) flight on the eagle until proposal
 [0010](docs/changes/0010-mag-axis-alignment.md)'s gate passes.** Its mag axis change
 (`MAG_AXES_YAW_DEG` 90) is active in every eagle build from master. In order: 0.1.5 c
@@ -873,6 +876,43 @@ Once arming is unlocked, before any flight, ESCs connected, **props off**, `imu-
 | 13 | Start and stop the engines 20 times, some of them abruptly | No attitude jump over 2°; note every event 184 and 42 | [ ] |
 | 14 | Sweep the throttle slowly from idle to full and back | No line below 30 Hz in the gyro spectrum that follows the engine speed (it would be vibration folded down from near 800 Hz) | [ ] |
 | 15 | Props off, armed in Manual, unplug the module, plug it back in after 10 s, disarm after another 10 s | 187; no 188 while armed; 188 within 3 s of disarming | [ ] |
+
+## Part 10: Boot Check for the Wrong Board (rev A, props off)
+
+Proposal [0013](docs/changes/0013-board-rev-b.md). Every rev A build made since the check was added has it. **Pass
+rows 1 to 3 on each airframe before it flies such a build**, with the build that will fly. A stop shows as
+the LED rapid-flashing red.
+
+| # | Do | Expect | Pass |
+|---|----|--------|------|
+| 1 | Flight build: 20 power-ups (battery off for 5 s between), then 20 resets | Every boot reaches solid green; never red, never dark | [ ] |
+| 2 | Save a level calibration (RPC build), flash the flight build, power up | The calibration loads as before (defmt log) | [ ] |
+| 3 | RPC build: boot, `esc enter`, `esc exit` | All three boots answer the host | [ ] |
+| 4 | **One board only**, ESCs unplugged: make the check fire (below), probe or scope on PIN_11 to PIN_14 | LED rapid-flashes red within a second and stays so; `Wrong board` in the flight build's defmt log (`probe-rs attach`); no pulse on any of the four pins; the board doesn't reset itself | [ ] |
+| 5 | Undo row 4 (below), power cycle | Row 1's normal boot; the calibration of row 2 still there | [ ] |
+
+Row 4 puts a copy of the program's first 256 bytes at 8 MB, in the old flash log region, which is what
+a too small chip looks like. It costs the 4 KB of old flash logs there: extract them first (`ulog extract`) if you
+want them. From the repository root, after building (dart: `dart` for `eagle`):
+
+```sh
+python3 - target/thumbv8m.main-none-eabihf/release/eagle <<'PY'
+import struct, sys
+d = open(sys.argv[1], "rb").read()
+off, = struct.unpack_from("<I", d, 28)
+size, n = struct.unpack_from("<HH", d, 42)
+segments = (struct.unpack_from("<4I", d, off + i * size) for i in range(n))
+start = next(d[o:o + 256] for kind, o, _, at in segments if kind == 1 and at == 0x10000000)
+open("/tmp/start.bin", "wb").write(start)
+open("/tmp/erased.bin", "wb").write(b"\xff" * 4096)
+PY
+probe-rs download --chip RP235x --binary-format bin --base-address 0x10800000 /tmp/start.bin
+probe-rs reset --chip RP235x      # row 4: stops
+probe-rs download --chip RP235x --binary-format bin --base-address 0x10800000 /tmp/erased.bin
+probe-rs reset --chip RP235x      # row 5: boots
+```
+
+The copy must come from the exact build on the board: another build's bytes don't match, and it boots normally.
 
 ## Abort Criteria
 

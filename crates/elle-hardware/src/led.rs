@@ -11,6 +11,7 @@ pub mod colors {
     use smart_leds::RGB8;
 
     pub(crate) const OFF: RGB8 = RGB8 { r: 0, g: 0, b: 0 };
+    pub const RED: RGB8 = RGB8 { r: 50, g: 0, b: 0 };
     pub const GREEN: RGB8 = RGB8 { r: 0, g: 50, b: 0 };
     pub const BLUE: RGB8 = RGB8 { r: 0, g: 0, b: 50 };
     pub const YELLOW: RGB8 = RGB8 { r: 50, g: 50, b: 0 };
