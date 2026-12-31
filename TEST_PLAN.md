@@ -97,6 +97,7 @@ their rows are assisted through the defmt log (`log`, `wait_log`) or checked fro
 | 7.2–7.4 | log | `replay compare score_by_rate` (7.2), `replay compare` (7.3) |
 | 7.5–7.7 | as the rows they repeat; flight manual | |
 | 8 | auto / assisted | validates the server itself: run it first |
+| 10 | rows 1, 4, 5 manual; 2, 3 assisted | before flying any build that has the check; `disconnect` before the `probe-rs` commands of rows 4 and 5 |
 
 ---
 
@@ -888,12 +889,13 @@ the LED rapid-flashing red.
 | 1 | Flight build: 20 power-ups (battery off for 5 s between), then 20 resets | Every boot reaches solid green; never red, never dark | [ ] |
 | 2 | Save a level calibration (RPC build), flash the flight build, power up | The calibration loads as before (defmt log) | [ ] |
 | 3 | RPC build: boot, `esc enter`, `esc exit` | All three boots answer the host | [ ] |
-| 4 | **One board only**, ESCs unplugged: make the check fire (below), probe or scope on PIN_11 to PIN_14 | LED rapid-flashes red within a second and stays so; `Wrong board` in the flight build's defmt log (`probe-rs attach`); no pulse on any of the four pins; the board doesn't reset itself | [ ] |
+| 4 | **One board only**, ESCs unplugged. Flash the flight build again (row 3 left the RPC build on), then make the check fire (below), scope on PIN_11 to PIN_14 | LED rapid-flashes red within a second and stays so; `Wrong board` in the flight build's defmt log (command below); no pulse on any of the four pins; the board doesn't reset itself | [ ] |
 | 5 | Undo row 4 (below), power cycle | Row 1's normal boot; the calibration of row 2 still there | [ ] |
 
 Row 4 puts a copy of the program's first 256 bytes at 8 MB, in the old flash log region, which is what
-a too small chip looks like. It costs the 4 KB of old flash logs there: extract them first (`ulog extract`) if you
-want them. From the repository root, after building (dart: `dart` for `eagle`):
+a too small chip looks like. It erases 4 KB of the old flash logs, and `ulog extract` can't read past that gap: if you
+want any of them, extract them all first. Disconnect `elle mcp` and close the TUI, which hold the probe.
+From the repository root, after building **and flashing** the flight build (dart: `dart` for `eagle`):
 
 ```sh
 python3 - target/thumbv8m.main-none-eabihf/release/eagle <<'PY'
@@ -908,6 +910,7 @@ open("/tmp/erased.bin", "wb").write(b"\xff" * 4096)
 PY
 probe-rs download --chip RP235x --binary-format bin --base-address 0x10800000 /tmp/start.bin
 probe-rs reset --chip RP235x      # row 4: stops
+probe-rs attach --chip RP235x target/thumbv8m.main-none-eabihf/release/eagle   # its log; Ctrl-C to leave
 probe-rs download --chip RP235x --binary-format bin --base-address 0x10800000 /tmp/erased.bin
 probe-rs reset --chip RP235x      # row 5: boots
 ```
@@ -928,6 +931,6 @@ Stop testing and investigate if any of these occur:
 
 ## Post-Ground Sign-Off
 
-All tests in Part 1 through Part 6 passed: [ ]
+All tests in Part 1 through Part 6 and Part 10 rows 1 to 3 passed: [ ]
 Reviewed by: _______________
 Date: _______________

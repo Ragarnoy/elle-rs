@@ -127,9 +127,10 @@ the surface they break: operator behaviour, RPC ICD, flash profile, ULog or even
   erase refusal code; event 180; flash profile: settings at 0x1F0000 on rev B only).
   It has the 2 MB flash layout and refuses every arm until the bench gates of
   proposal 0013 pass.
-- Boot check for the wrong board (operator behaviour): an image built for a bigger flash chip
-  than the board has stops before it touches the flash or drives an engine or servo, LED
-  rapid-flashing red. It keeps a rev A image from overwriting itself on a rev B board. Every
+- Boot check for the wrong board (operator behaviour): an image that finds its own program where
+  it keeps its settings or logs (the flash chip is too small for it) stops before it touches the
+  flash or drives an engine or servo, LED rapid-flashing red. It keeps a rev A image from
+  overwriting itself on a rev B board. Every
   rev A build has it; TEST_PLAN Part 10 before flying one.
 - ICM-45686 driver for `board-rev-b` builds: 800 samples/s instead of rev A's
   1000 (each the mean of four at 3.2 kHz), no double-tap, events 182 to 184 (event

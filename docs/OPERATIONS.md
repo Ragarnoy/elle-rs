@@ -86,7 +86,9 @@ proposal [0013](changes/0013-board-rev-b.md).
   don't rely on heading hold. A lost barometer comes back by itself.
 - **Never flash a rev A build on a rev B board.** Its settings and log addresses lie past the
   end of the chip, and a save or an erase may overwrite the program. A build that has the
-  [boot check](#boot) stops instead (rapid flash red); older builds don't have it.
+  [boot check](#boot) should stop instead (rapid flash red), but no rev B board has confirmed it: the LED
+  may stay dark, or the boot may go on and drive the servo and engine pins until the IMU check stops it.
+  Older builds don't have the check.
 - **Don't plug a bought GPS cable into J10 without checking every wire.** As drawn, J10 is not in
   the usual autopilot order: such a cable puts 5 V on a data pin.
 - **Don't plug the debug probe in by habit.** Where rev A has its SWD header, rev B has OUT6,

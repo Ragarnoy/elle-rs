@@ -229,7 +229,11 @@ nothing else started, the watchdog not running, so no reset loop.
 
 - **Reading the chip's ID was rejected.** It is the usual way, but it takes the flash out of
   execute-in-place on every boot of a flying aircraft, and embassy-rp offers it on the RP2040 only. The
-  check only does ordinary reads, of a kind every rev A boot already does when it loads its settings.
+  check only does ordinary memory-mapped reads, as the processor does to run the program.
+- **New for a rev A flight build:** reading 4 and 8 MB at boot (RPC builds count the old logs there, through
+  the flash controller's streaming port). If that faulted it would do so on every boot, so the first
+  bench power-up would show it. The 8 MB read is also what lets TEST_PLAN Part 10 test the stop
+  without touching the settings.
 - **A false stop** needs all 256 bytes of the vector table at one of those addresses. Settings, logs or
   erased flash can't look like that; a second copy of the firmware flashed there would.
 - **Not covered:** a rev B board whose flash doesn't wrap *and* that carries an ICM-42686-P. Nobody plans one;
@@ -270,7 +274,13 @@ nothing else started, the watchdog not running, so no reset loop.
   many words differ. Function by function (eagle flight and RPC+RC, dart flight) one changed: the
   flash manager task, 2–6 bytes shorter, whose legacy-log functions now take their range from the
   flash map. No control, arming, IMU or output function changed. For the IMU driver (0eb9eef
-  against 4381625) all six images are **byte-identical**.
+  against 4381625) all six images are **byte-identical**. The
+  boot check changes all six on purpose (4c4a171 against 9ebebbf): about 4 KB more program, mostly a second copy
+  of the LED start-up code, and no more than 8 bytes of RAM. `main` and the LED task are the only functions whose source changed.
+  The compiler also gave some others different registers and static addresses, but every
+  floating-point sequence, so the control law and the attitude, is the same in all six.
+- **Boot check:** `elle-control/tests/board_check.rs` against simulated chips of 1 to 16 MB; on hardware,
+  TEST_PLAN Part 10 on each airframe before it flies such a build.
 - **Bench, before arming is unlocked**, per airframe: settings survive a power cycle and stay in
   0x1F0000–0x1FFFFF; IMU rate within 3 %; all four tilts and a yaw turn with the right signs;
   barometer against a known height step; J10 and J7 shorted and unplugged while running; ESC and
@@ -282,13 +292,15 @@ nothing else started, the watchdog not running, so no reset loop.
 
 ## Rollback
 
-Don't build with `board-rev-b`. Nothing on rev A depends on it.
+Rev B: don't build with `board-rev-b`; nothing on rev A depends on it. The boot check is in every build and
+has no switch: revert its commit ("stop at boot when the flash chip is too small for the build") or flash an
+earlier image. It writes nothing, so nothing is left behind.
 
 ## Doc updates
 
 - [x] `docs/OPERATIONS.md` (event 180, rev B wiring warnings)
 - [ ] `STATE_DIAGRAMS.md` (when arming is unlocked)
-- [x] `TEST_PLAN.md` (Part 9: IMU rows; barometer rows with its driver)
+- [x] `TEST_PLAN.md` (Part 9: IMU rows; barometer rows with its driver; Part 10: boot check)
 - [x] `CLAUDE.md`
 - [ ] `crates/elle-ulog/README.md` (none so far)
 - [x] `CHANGELOG.md`
